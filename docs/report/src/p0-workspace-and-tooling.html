@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>P0 — Workspace, repository and tooling</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header class="cover">
+    <div>
+      <div class="eyebrow">DevOps &amp; AWS Cloud mini-project · Part 0</div>
+      <h1>Workspace, repository and tooling</h1>
+      <p class="subtitle">ParcelPilot — automated deployment of an e-commerce platform on Amazon EKS (Learner Lab)</p>
+    </div>
+    <div class="meta">
+      University of Constantine 2 · NTIC Faculty<br>
+      Prof. Meriem Belguidoum<br>
+      <strong>Author:</strong> MouadRB<br>
+      <strong>Date:</strong> 8 December 2026
+    </div>
+  </header>
+
+  <h2><span class="num">1</span>Objective</h2>
+  <p>
+    Prepare everything the later parts depend on, before spending any AWS Learner Lab credit:
+    a Git repository I own (required for the GitHub → Jenkins webhook), a pinned and reproducible
+    DevOps toolchain, and repository rules that keep AWS credentials and Terraform state out of Git
+    (deliverable&nbsp;6: <em>“exclusive use of LabRole, zero AWS keys in Git”</em>).
+  </p>
+  <div class="callout">
+    <strong>Context.</strong> The assignment is built around <code>aws-containers/retail-store-sample-app</code>.
+    With the teacher’s permission, it is applied to my own project, <strong>ParcelPilot</strong>: an e-commerce
+    order platform of 8 TypeScript microservices (auth, customer, inventory, order, payment, shipping,
+    notification, cart on DynamoDB) behind an NGINX gateway, plus a Next.js storefront (<code>ui</code>).
+    The PDF’s “shopops” names become “parcelpilot” (e.g. <code>eks-parcelpilot</code>, <code>parcelpilot-carts</code>).
+  </div>
+
+  <h2><span class="num">2</span>Work done</h2>
+  <h3>2.1 Repository</h3>
+  <ul>
+    <li>Public GitHub repository <a href="https://github.com/MouadRB/parcelpilot">github.com/MouadRB/parcelpilot</a>, branch <code>main</code>.
+        The original project is kept as the <code>upstream</code> remote, so its history and updates remain available.</li>
+    <li>The project was renamed <strong>ParcelPilot</strong> (root package, README) and pushed; all my commits are authored by me.</li>
+    <li>Public visibility: the teacher can review it without an invitation, and Jenkins can clone it without a GitHub token.</li>
+  </ul>
+
+  <h3>2.2 Pinned toolchain</h3>
+  <p>
+    Tools are installed per user with <strong>mise</strong> (no <code>sudo</code>) and pinned in <code>mise.toml</code> at the
+    repository root: entering the folder activates exactly these versions, and <code>mise install</code> reproduces the setup on
+    another machine. Each version is the latest stable release that is at least two weeks old.
+  </p>
+  <table>
+    <thead><tr><th>Tool</th><th>Version</th><th>Used for</th><th>Part</th></tr></thead>
+    <tbody>
+      <tr><td>AWS CLI</td><td class="mono">2.42.2</td><td>LabRole check, budget, EKS kubeconfig, ECR login, cleanup verification</td><td>P1, P5–P10</td></tr>
+      <tr><td>Terraform</td><td class="mono">1.17.2</td><td>VPC, EKS, ECR, DynamoDB, Jenkins EC2, SNS/Lambda/S3 (S3 + DynamoDB state)</td><td>P1, P5, P9</td></tr>
+      <tr><td>kubectl</td><td class="mono">1.37.1</td><td>Deployments, rollouts, HPA, debugging</td><td>P2, P6–P10</td></tr>
+      <tr><td>Helm</td><td class="mono">4.3.2</td><td>kube-prometheus-stack, metrics-server</td><td>P8</td></tr>
+      <tr><td>kind</td><td class="mono">0.33.0</td><td>Local Kubernetes rehearsal before using lab time</td><td>P2, P3</td></tr>
+      <tr><td>k6</td><td class="mono">1.8.3</td><td>Load test for the HPA and the CloudWatch CPU alarm</td><td>P9, P10</td></tr>
+      <tr><td>Docker / Compose</td><td class="mono">29.9.2 / 5.6.1</td><td>Image builds, local full stack</td><td>all</td></tr>
+      <tr><td>git / gh / Node.js / jq</td><td class="mono">2.56 / 2.103 / 26.8 / 1.8</td><td>Source control, GitHub API, builds and tests, scripting</td><td>all</td></tr>
+    </tbody>
+  </table>
+
+  <h3>2.3 Keeping secrets out of Git</h3>
+  <ul>
+    <li><code>.gitignore</code> now excludes Terraform state (<code>*.tfstate*</code>, <code>.terraform/</code>), variable files
+        (<code>*.tfvars</code>, only <code>*.tfvars.example</code> templates are allowed), AWS credentials, kubeconfigs and Lambda zips.</li>
+    <li><code>scripts/check-secrets.sh</code> fails when tracked files contain AWS access keys (<code>AKIA…</code>/<code>ASIA…</code>) or
+        when state/credential files are versioned. It will run as a stage of the Jenkins pipeline (P7).</li>
+    <li>Learner Lab credentials are temporary (one 4-hour session): they are pasted into <code>~/.aws/credentials</code> at the start
+        of each session, outside the repository, and never committed.</li>
+  </ul>
+
+  <h2><span class="num">3</span>Verification</h2>
+  <pre class="evidence"><span class="dim">$ aws --version; terraform version; kubectl version --client; helm version --short; kind version; k6 version</span>
+aws-cli/2.42.2 Python/3.14.10 Linux/7.2.8-9-omarchy exe/x86_64
+Terraform v1.17.2
+Client Version: v1.37.1
+v4.3.2+g8346aaa
+kind v0.33.0 go1.26.7 linux/amd64
+k6 v1.8.3 (commit/58bbfd8e48, go1.26.11, linux/amd64)
+
+<span class="dim">$ ./scripts/check-secrets.sh            # negative test: a file with AWS's documented example key</span>
+leak-test.txt:1:aws_access_key_id = AKIA…EXAMPLE   <span class="dim">(AWS documentation sample key, masked here)</span>
+<span class="bad">✘ AWS credentials found in tracked files</span>          <span class="dim">(exit code 1)</span>
+<span class="dim">$ ./scripts/check-secrets.sh            # real repository</span>
+<span class="ok">✔ No AWS keys, Terraform state or credential files in the repository</span>
+
+<span class="dim">$ git check-ignore → terraform.tfstate, .terraform/, prod.tfvars, kubeconfig, .aws/credentials: ignored
+                    dev.tfvars.example: trackable</span>
+<span class="dim">$ git remote -v</span>
+origin    https://github.com/MouadRB/parcelpilot.git
+upstream  https://github.com/chihabderghal/microservices-ecommerce-k8s.git</pre>
+
+  <h2><span class="num">4</span>Issues and decisions</h2>
+  <table>
+    <thead><tr><th style="width:30%">Issue</th><th>Decision</th></tr></thead>
+    <tbody>
+      <tr><td>Port 8080 is used on my machine by a local Jenkins container</td>
+          <td>The local API gateway is published on 8081 through a Compose override (repository unchanged). The local Jenkins is reused to rehearse the Jenkinsfile before P7.</td></tr>
+      <tr><td>No root access needed for installs</td>
+          <td>mise installs everything in the user profile; the toolchain is declared in the repository instead of a wiki page.</td></tr>
+      <tr><td>Very recent releases can be unstable</td>
+          <td>Every pinned version is at least two weeks old; upgrades are a one-line change in <code>mise.toml</code>.</td></tr>
+      <tr><td>Reference app vs. own project</td>
+          <td>Own project kept (teacher’s permission). Open questions for the teacher are tracked: DynamoDB use through a cart service, namespace <code>retail</code>, EKS version (1.30 is past end of support).</td></tr>
+    </tbody>
+  </table>
+
+  <h2><span class="num">5</span>Deliverables and next step</h2>
+  <div class="grid">
+    <div>
+      <ul>
+        <li><span class="status">done</span> Repository <code>MouadRB/parcelpilot</code> with <code>upstream</code> remote</li>
+        <li><span class="status">done</span> <code>mise.toml</code> — pinned toolchain, 6 tools installed</li>
+        <li><span class="status">done</span> <code>.gitignore</code> rules + <code>scripts/check-secrets.sh</code></li>
+      </ul>
+    </div>
+    <div>
+      <p><strong>Next:</strong> P2 and P3 (Kubernetes manifests for EKS, rehearsed on kind) can start now at no cost.
+         P1 (LabRole check, $10 budget, Terraform state bucket and lock table) runs in the first Learner Lab session.</p>
+    </div>
+  </div>
+
+  <footer class="note">Effort: about 1 hour, as planned. Source of this report: <code>docs/report/src/p0-workspace-and-tooling.html</code>.</footer>
+</body>
+</html>

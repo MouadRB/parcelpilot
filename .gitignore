@@ -7,3 +7,27 @@ coverage/
 # Local Claude Code knowledge base (not part of the project)
 .claude/
 CLAUDE.md
+
+# --- AWS mini-project: never commit state, credentials or cluster access ---
+# Terraform state (kept in the S3 backend) and local working files
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl.bak
+crash.log
+crash.*.log
+# variable files may hold secrets; commit only *.tfvars.example
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+# AWS / Kubernetes credentials (Learner Lab credentials are temporary and personal)
+.aws/
+credentials
+kubeconfig
+*.kubeconfig
+# Lambda build artifacts
+*.zip
