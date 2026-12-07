@@ -1,0 +1,271 @@
+/*
+ * ParcelPilot design tokens — implementation of DESIGN.md §2–4 and §7.
+ * Every value here comes from DESIGN.md. Do not add values that are not in DESIGN.md.
+ * Tailwind v4: the theme mapping lives in the @theme blocks below (no tailwind.config).
+ */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* ------------------------------------------------------------------ §2 colors */
+:root {
+  --bg-primary: #ffffff;
+  --bg-secondary: #f5f5f7;
+  --bg-tertiary: #e8e8ed;
+  --bg-inverse: #1d1d1f;
+  --bg-nav: rgba(250, 250, 252, 0.8);
+  --bg-nav-open: #fafafc;
+  --text-primary: #1d1d1f;
+  --text-secondary: #424245;
+  --text-muted: #6e6e73;
+  --text-inverse: #f5f5f7;
+  --text-disabled: #86868b;
+  --text-on-accent: #ffffff;
+  --border-subtle: #d2d2d7;
+  --border-strong: #86868b;
+  --accent-cta: #0071e3;
+  --accent-hover: #0076df;
+  --accent-active: #006edb;
+  --accent-link-hover: #0066cc;
+  --accent-tint: rgba(0, 113, 227, 0.06);
+  --accent-tint-strong: rgba(0, 113, 227, 0.12);
+  --focus-ring: rgba(0, 125, 250, 0.6);
+  --badge-sale: #b64400;
+  --status-error: #e30000;
+  --status-error-bg: #fff2f2;
+  --status-success: #008009;
+  --status-warning: #b64400;
+  --overlay-scrim: rgba(0, 0, 0, 0.4);
+  --swatch-inner-border: rgba(0, 0, 0, 0.1);
+
+  /* §4 elevation */
+  --elevation-card: 2px 4px 12px rgba(0, 0, 0, 0.08);
+  --elevation-card-hover: 2px 4px 16px rgba(0, 0, 0, 0.16);
+  --elevation-popover: 0 8px 28px rgba(0, 0, 0, 0.12);
+  --elevation-drawer: -8px 0 32px rgba(0, 0, 0, 0.12);
+  --elevation-sticky: 0 1px 0 rgba(0, 0, 0, 0.06);
+
+  /* shadcn/ui aliases (DESIGN.md §2 mapping) */
+  --background: var(--bg-primary);
+  --foreground: var(--text-primary);
+  --card: var(--bg-primary);
+  --card-foreground: var(--text-primary);
+  --popover: var(--bg-primary);
+  --popover-foreground: var(--text-primary);
+  --primary: var(--accent-cta);
+  --primary-foreground: var(--text-on-accent);
+  --secondary: var(--bg-secondary);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--bg-secondary);
+  --muted-foreground: var(--text-muted);
+  --accent: var(--bg-tertiary);
+  --accent-foreground: var(--text-primary);
+  --destructive: var(--status-error);
+  --border: var(--border-subtle);
+  --input: var(--border-subtle);
+  --ring: var(--accent-cta);
+  --radius: 12px;
+}
+
+/*
+ * Reset Tailwind's defaults so only DESIGN.md tokens exist: no default palette
+ * (blue-500, gray-100…), radii, shadows or font sizes can be used by mistake.
+ */
+@theme {
+  --color-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --text-*: initial;
+  --breakpoint-2xl: 90rem; /* 1440px */
+}
+
+@theme inline {
+  /* colors: semantic tokens (class names follow DESIGN.md: bg-bg-primary, text-text-muted, bg-accent-cta…) */
+  --color-bg-primary: var(--bg-primary);
+  --color-bg-secondary: var(--bg-secondary);
+  --color-bg-tertiary: var(--bg-tertiary);
+  --color-bg-inverse: var(--bg-inverse);
+  --color-bg-nav: var(--bg-nav);
+  --color-bg-nav-open: var(--bg-nav-open);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-text-inverse: var(--text-inverse);
+  --color-text-disabled: var(--text-disabled);
+  --color-text-on-accent: var(--text-on-accent);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-accent-cta: var(--accent-cta);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-active: var(--accent-active);
+  --color-accent-link-hover: var(--accent-link-hover);
+  --color-accent-tint: var(--accent-tint);
+  --color-accent-tint-strong: var(--accent-tint-strong);
+  --color-focus-ring: var(--focus-ring);
+  --color-badge-sale: var(--badge-sale);
+  --color-status-error: var(--status-error);
+  --color-status-error-bg: var(--status-error-bg);
+  --color-status-success: var(--status-success);
+  --color-status-warning: var(--status-warning);
+  --color-overlay-scrim: var(--overlay-scrim);
+
+  /* shadcn aliases as Tailwind colors (used by components/ui) */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* §3 fonts (next/font variables set on <html>) */
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-heading: var(--font-sans);
+
+  /* §3 type scale: text-hero, text-h1 … text-nav */
+  --text-hero: clamp(3rem, 2.2rem + 4vw, 5rem);
+  --text-hero--line-height: 1.05;
+  --text-hero--letter-spacing: -0.015em;
+  --text-hero--font-weight: 600;
+  --text-h1: clamp(2rem, 1.6rem + 2vw, 3rem);
+  --text-h1--line-height: 1.083;
+  --text-h1--letter-spacing: -0.005em;
+  --text-h1--font-weight: 600;
+  --text-h2: clamp(1.75rem, 1.5rem + 1.25vw, 2.5rem);
+  --text-h2--line-height: 1.1;
+  --text-h2--letter-spacing: -0.005em;
+  --text-h2--font-weight: 600;
+  --text-h3: clamp(1.5rem, 1.4rem + 0.5vw, 1.75rem);
+  --text-h3--line-height: 1.14;
+  --text-h3--letter-spacing: 0.007em;
+  --text-h3--font-weight: 600;
+  --text-h4: clamp(1.1875rem, 1.15rem + 0.2vw, 1.3125rem);
+  --text-h4--line-height: 1.19;
+  --text-h4--letter-spacing: 0.011em;
+  --text-h4--font-weight: 600;
+  --text-body: 1.0625rem;
+  --text-body--line-height: 1.47;
+  --text-body--letter-spacing: -0.022em;
+  --text-body-sm: 0.875rem;
+  --text-body-sm--line-height: 1.43;
+  --text-body-sm--letter-spacing: -0.016em;
+  --text-price: 1.0625rem;
+  --text-price--line-height: 1.24;
+  --text-price--letter-spacing: -0.022em;
+  --text-price--font-weight: 600;
+  --text-price-lg: clamp(1.3125rem, 1.25rem + 0.3vw, 1.5rem);
+  --text-price-lg--line-height: 1.17;
+  --text-price-lg--letter-spacing: 0.009em;
+  --text-price-lg--font-weight: 600;
+  --text-price-was: 0.875rem;
+  --text-price-was--line-height: 1.43;
+  --text-micro: 0.75rem;
+  --text-micro--line-height: 1.33;
+  --text-micro--letter-spacing: 0.06em;
+  --text-micro--font-weight: 500;
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1.33;
+  --text-caption--letter-spacing: -0.01em;
+  --text-button: 1.0625rem;
+  --text-button--line-height: 1.18;
+  --text-button--letter-spacing: -0.022em;
+  --text-button-sm: 0.875rem;
+  --text-button-sm--line-height: 1.18;
+  --text-button-sm--letter-spacing: -0.016em;
+  --text-nav: 0.75rem;
+  --text-nav--line-height: 1;
+  --text-nav--letter-spacing: -0.01em;
+  --text-badge: 0.625rem; /* cart badge 10px */
+  --text-badge--line-height: 1;
+
+  /* §4 radius */
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 28px;
+  --radius-pill: 980px;
+
+  /* §4 elevation */
+  --shadow-card: var(--elevation-card);
+  --shadow-card-hover: var(--elevation-card-hover);
+  --shadow-popover: var(--elevation-popover);
+  --shadow-drawer: var(--elevation-drawer);
+  --shadow-sticky: var(--elevation-sticky);
+
+  /* §4 containers: max-w-text, max-w-content, max-w-wide, max-w-max */
+  --container-text: 692px;
+  --container-content: 980px;
+  --container-wide: 1280px;
+  --container-max: 1440px;
+
+  /* §4 motion */
+  --ease-standard: cubic-bezier(0, 0, 0.5, 1);
+
+  /* keyframes */
+  --animate-badge-pop: badge-pop 300ms var(--ease-standard);
+  @keyframes badge-pop {
+    0%,
+    100% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.2);
+    }
+  }
+}
+
+/* --------------------------------------------------------------- base layer */
+@layer base {
+  * {
+    @apply border-border-subtle;
+  }
+  html {
+    @apply font-sans;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  body {
+    @apply bg-bg-primary text-body text-text-primary;
+  }
+  /* §5 global focus rule: 4px ring, offset 2px, keyboard only */
+  :focus-visible {
+    outline: 4px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  /* §5.6 autofill override */
+  input:-webkit-autofill {
+    -webkit-box-shadow: 0 0 0 1000px var(--bg-primary) inset;
+    -webkit-text-fill-color: var(--text-primary);
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* §1.7 calm motion: honour reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

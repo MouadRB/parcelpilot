@@ -41,6 +41,7 @@ curl -s http://localhost:8080/health | jq
 | Component | URL | Credentials |
 |---|---|---|
 | **API Gateway** (single entry point) | http://localhost:8080 | JWT |
+| **Storefront** (`ui/`, see below) | http://localhost:3100 | shopper accounts |
 | Grafana (5 dashboards) | http://localhost:3000 | admin / admin |
 | Prometheus | http://localhost:9090 | — |
 | Alertmanager | http://localhost:9093 | — |
@@ -54,6 +55,17 @@ Eight demo products are seeded in the inventory.
 
 Each service's port (3001–3007) is also published on `127.0.0.1` for
 debugging. Clients are meant to go through the gateway.
+
+### Storefront (`ui/`)
+
+A Next.js storefront (design system in [`DESIGN.md`](DESIGN.md)) sits in front of the gateway.
+Browsers only talk to the storefront: its `/api/*` routes call the gateway server-side and keep
+the JWT pair in httpOnly cookies (backend-for-frontend).
+
+```bash
+cd ui && cp .env.example .env.local      # GATEWAY_URL=http://localhost:8080 (or 8081)
+npm ci && npm run build && npx next start -p 3100
+```
 
 ### Automated tests
 
@@ -104,6 +116,7 @@ npm ci && npm test
 | payment-service | Payment processing (simulated gateway with chaos controls), refunds | payments, outbox |
 | shipping-service | Shipments, tracking, delivery status | shipments, cancelled_orders, outbox |
 | notification-service | Email/SMS notifications (simulated), Alertmanager webhook | notifications |
+| cart-service | Shopping carts of signed-in customers | Amazon DynamoDB table `parcelpilot-carts` (DynamoDB Local in Compose) |
 
 All services share one internal library, `packages/common`, so the
 cross-cutting concerns are implemented once: logging, metrics, tracing,
@@ -203,6 +216,8 @@ Order statuses: `PENDING → PAID → SHIPPED → DELIVERED`, with
 | `/api/payments` | payment-service | JWT |
 | `/api/shipments` | shipping-service | JWT |
 | `/api/notifications` | notification-service | JWT |
+| `/api/carts` | cart-service | JWT (customers) |
+| `GET /api/catalog/products[/:id]` | inventory-service `/catalog` (read-only, shopper fields) | public |
 | `GET /health` | all services (aggregated with njs) | public |
 
 Gateway features:
