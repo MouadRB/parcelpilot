@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Part 0 — Repository and Tools</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <h1>Part 0 — Repository and Tools</h1>
+
+  <h2>The project</h2>
+  <p>
+    <strong>ParcelPilot</strong> is an e-commerce platform for desk and computer equipment, hosted in the public
+    repository <a href="https://github.com/MouadRB/parcelpilot">github.com/MouadRB/parcelpilot</a>. It is built as
+    microservices written in TypeScript (Express): authentication, customers, inventory, orders, payments, shipping,
+    notifications and a shopping cart stored in Amazon DynamoDB. Each service has its own PostgreSQL database; the
+    services communicate through REST calls and RabbitMQ events, behind an NGINX API gateway. Customers use a Next.js
+    storefront to browse products, manage their cart, place orders and track deliveries.
+  </p>
+  <p>
+    The repository also contains the Docker files, the Kubernetes manifests, the monitoring configuration
+    (Prometheus, Grafana, ELK, Jaeger) and the automated tests. In this mini-project, ParcelPilot is the application
+    deployed on Amazon EKS in the AWS Learner Lab.
+  </p>
+
+  <h2>Installed tools</h2>
+  <p>The tools are installed with <strong>mise</strong> and their versions are pinned in the <code>mise.toml</code> file of the repository.</p>
+  <table>
+    <thead><tr><th style="width:22%">Tool</th><th style="width:16%">Version</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>AWS CLI</td><td class="mono">2.42.2</td><td>Command-line access to AWS: checking the LabRole, logging in to Amazon ECR, connecting kubectl to EKS and verifying the cleanup.</td></tr>
+      <tr><td>Terraform</td><td class="mono">1.17.2</td><td>Infrastructure as code: creates the VPC, the EKS cluster, the ECR repositories, the DynamoDB tables and the other AWS resources.</td></tr>
+      <tr><td>kubectl</td><td class="mono">1.37.1</td><td>Kubernetes command line: deploys the services and manages rollouts, scaling and troubleshooting.</td></tr>
+      <tr><td>Helm</td><td class="mono">4.3.2</td><td>Package manager for Kubernetes: installs the Prometheus and Grafana monitoring stack.</td></tr>
+      <tr><td>kind</td><td class="mono">0.33.0</td><td>Runs a Kubernetes cluster inside Docker to test the deployment locally before using the Learner Lab.</td></tr>
+      <tr><td>k6</td><td class="mono">1.8.3</td><td>Load-testing tool: generates traffic to test autoscaling and the CloudWatch CPU alarm.</td></tr>
+      <tr><td>Docker &amp; Compose</td><td class="mono">29.9.2 / 5.6.1</td><td>Builds the container images and runs the whole platform locally.</td></tr>
+      <tr><td>Git &amp; GitHub CLI</td><td class="mono">2.56.0 / 2.103.2</td><td>Version control and management of the GitHub repository.</td></tr>
+      <tr><td>Node.js</td><td class="mono">26.8.2</td><td>Builds and tests the TypeScript services and the storefront.</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>
