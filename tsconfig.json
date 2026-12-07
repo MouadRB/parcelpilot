@@ -8,6 +8,7 @@
     { "path": "services/order-service" },
     { "path": "services/payment-service" },
     { "path": "services/shipping-service" },
-    { "path": "services/notification-service" }
+    { "path": "services/notification-service" },
+    { "path": "services/cart-service" }
   ]
 }

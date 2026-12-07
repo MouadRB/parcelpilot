@@ -212,6 +212,35 @@ services:
       notification-db: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
 
+  # Cart service: carts in Amazon DynamoDB (DynamoDB Local in development; the
+  # AWS deployment uses the real table created by Terraform and the node's LabRole).
+  dynamodb-local:
+    image: amazon/dynamodb-local:2.5.4
+    restart: unless-stopped
+    mem_limit: 384m
+    networks: [ecommerce]
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
+    user: root
+    volumes: [dynamodb-data:/home/dynamodblocal/data]
+
+  cart-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: cart-service } }
+    image: ecommerce/cart-service:latest
+    environment:
+      <<: *service-env
+      PORT: "3008"
+      CARTS_TABLE: parcelpilot-carts
+      CARTS_TABLE_AUTO_CREATE: "true"
+      DYNAMODB_ENDPOINT: http://dynamodb-local:8000
+      AWS_REGION: us-east-1
+      # DynamoDB Local accepts any credentials: these are placeholders, not AWS keys
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+    ports: ["127.0.0.1:3008:3008"]
+    depends_on:
+      - dynamodb-local
+
   # ===========================================================================
   # API Gateway (Phase 3 + 4) - single entry point
   # ===========================================================================
@@ -238,6 +267,7 @@ services:
       - payment-service
       - shipping-service
       - notification-service
+      - cart-service
 
   # ===========================================================================
   # Observability (Phase 6)
@@ -369,6 +399,7 @@ volumes:
   shipping-db-data:
   notification-db-data:
   rabbitmq-data:
+  dynamodb-data:
   elasticsearch-data:
   prometheus-data:
   grafana-data:

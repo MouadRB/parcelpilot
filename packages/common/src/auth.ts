@@ -126,6 +126,8 @@ export const PERMISSIONS = {
   // notifications
   'notifications:read:own': ['admin', 'staff', 'customer'],
   'notifications:read:all': ['admin', 'staff'],
+  // carts (customer profiles only)
+  'carts:own': ['customer'],
   // users & operations
   'users:read': ['admin'],
   'users:create': ['admin'],

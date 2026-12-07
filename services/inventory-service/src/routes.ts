@@ -11,7 +11,7 @@ import {
   requireInternal,
   requirePermission,
 } from '@ecom/common';
-import { InventoryRepository } from './repository';
+import { InventoryRepository, Product } from './repository';
 
 export const stockOperationsTotal = createCounter({
   name: 'inventory_stock_operations_total',
@@ -101,6 +101,45 @@ export function publicRouter(inventory: InventoryRepository): Router {
     if (!(await inventory.delete(id))) throw notFound('Product', id);
     logger.info('product.deleted', 'Product deleted', { productId: id });
     res.status(204).end();
+  });
+
+  return router;
+}
+
+const catalogListSchema = paginationSchema.extend({
+  limit: z.coerce.number().int().min(1).max(100).default(100),
+  search: z.string().trim().max(100).optional(),
+});
+
+/** Fields a shopper may see. Internal fields (timestamps) stay private. */
+const toCatalogItem = (product: Product) => ({
+  id: product.id,
+  sku: product.sku,
+  name: product.name,
+  description: product.description,
+  price: product.price,
+  stock: product.stock,
+  lowStockThreshold: product.lowStockThreshold,
+});
+
+/**
+ * Public, read-only storefront catalog (no authentication): browsing must not require
+ * an account. Routed by the gateway as /api/catalog/*. Writes stay on /products (staff).
+ */
+export function catalogRouter(inventory: InventoryRepository): Router {
+  const router = Router();
+
+  router.get('/products', async (req, res) => {
+    const filter = catalogListSchema.parse(req.query);
+    const result = await inventory.list(filter);
+    res.json({ data: result.data.map(toCatalogItem), total: result.total, limit: filter.limit, offset: filter.offset });
+  });
+
+  router.get('/products/:id', async (req, res) => {
+    const id = parseUuid(req.params.id);
+    const product = await inventory.findById(id);
+    if (!product) throw notFound('Product', id);
+    res.json(toCatalogItem(product));
   });
 
   return router;

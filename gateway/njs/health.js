@@ -11,6 +11,7 @@ var SERVICES = [
   'payment-service',
   'shipping-service',
   'notification-service',
+  'cart-service',
 ];
 
 function check(r, name) {

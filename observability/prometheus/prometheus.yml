@@ -29,6 +29,8 @@ scrape_configs:
     static_configs: [{ targets: ['shipping-service:3005'] }]
   - job_name: notification-service
     static_configs: [{ targets: ['notification-service:3006'] }]
+  - job_name: cart-service
+    static_configs: [{ targets: ['cart-service:3008'] }]
 
   # ---- /ready probes (blackbox exporter) used by the "Service Down" alert
   - job_name: service-health
@@ -50,6 +52,8 @@ scrape_configs:
         labels: { service: shipping-service }
       - targets: ['http://notification-service:3006/ready']
         labels: { service: notification-service }
+      - targets: ['http://cart-service:3008/ready']
+        labels: { service: cart-service }
       - targets: ['http://api-gateway:8080/gateway/health']
         labels: { service: api-gateway }
     relabel_configs:

@@ -7,7 +7,7 @@ section "Phase 3 - API gateway"
 api GET /health
 check "GET /health aggregates the health of all services" "$STATUS" "200"
 check "  aggregated status is UP" "$(jq -r .status <<<"$BODY")" "UP"
-check "  7 services reported" "$(jq -r '.summary.total' <<<"$BODY")" "7"
+check "  8 services reported" "$(jq -r '.summary.total' <<<"$BODY")" "8"
 
 HEADERS=$(curl -s -D - -o /dev/null -H 'X-Correlation-ID: e2e-correlation-1' "$GATEWAY/health")
 check "Incoming X-Correlation-ID is echoed back" "$(grep -i '^x-correlation-id' <<<"$HEADERS" | tr -d '\r' | awk '{print $2}')" "e2e-correlation-1"
@@ -176,16 +176,33 @@ check "admin deletes a finished order" "$STATUS" "204"
 api DELETE "/api/products/$PRODUCT" "$ADMIN"
 check "admin deletes a product" "$STATUS" "204"
 
+section "Storefront catalog (public) and cart (Amazon DynamoDB)"
+api GET "/api/catalog/products?search=MOUSE"
+check "catalog is browsable without an account" "$STATUS:$(jq -r '.data[0].sku' <<<"$BODY")" "200:MOUSE-WL"
+check "  catalog exposes only shopper fields" "$(jq -r '.data[0] | keys | join(",")' <<<"$BODY")" "description,id,lowStockThreshold,name,price,sku,stock"
+api POST "/api/catalog/products" "" '{}'
+check "  catalog is read-only (403)" "$STATUS" "403"
+api PUT /api/carts/me "$CUSTOMER" "{\"items\":[{\"productId\":\"$MOUSE\",\"quantity\":2}]}"
+check "customer saves a cart" "$STATUS:$(jq -r '.items[0].quantity' <<<"$BODY")" "200:2"
+api GET /api/carts/me "$CUSTOMER"
+check "  cart is read back from DynamoDB" "$(jq -r '.items[0].productId' <<<"$BODY")" "$MOUSE"
+api GET /api/carts/me "$STAFF"
+check "  staff accounts have no cart (403)" "$STATUS" "403"
+api GET /api/carts/me
+check "  cart requires a token (401)" "$STATUS" "401"
+api DELETE /api/carts/me "$CUSTOMER"
+check "  customer clears the cart" "$STATUS" "204"
+
 section "Phase 6 - Observability"
-for svc in customer-service:3001 inventory-service:3002 order-service:3003 payment-service:3004 shipping-service:3005 notification-service:3006 auth-service:3007; do
+for svc in customer-service:3001 inventory-service:3002 order-service:3003 payment-service:3004 shipping-service:3005 notification-service:3006 auth-service:3007 cart-service:3008; do
   name=${svc%%:*}
   metrics=$($COMPOSE exec -T "$name" node -e "fetch('http://127.0.0.1:${svc##*:}/metrics').then(r=>r.text()).then(t=>console.log(t))" 2>/dev/null)
   count=$(grep -cE '^(http_requests_total|http_request_duration_seconds_bucket|http_requests_in_progress|circuit_breaker_state|process_cpu_usage_percent|process_memory_usage_bytes|database_connections_active)' <<<"$metrics" || true)
   ((count >= 5)) && pass "$name exposes Prometheus metrics on /metrics" || fail "$name /metrics ($count metrics)"
 done
 query() { curl -s "http://localhost:9090/api/v1/query" --data-urlencode "query=$1"; }
-prom_has_all_services() { [[ "$(query 'count(count by (job) (http_requests_total{job=~".+-service"}))' | jq -r '.data.result[0].value[1]')" == "7" ]]; }
-wait_for "Prometheus scrapes http_requests_total from all 7 services" 40 prom_has_all_services
+prom_has_all_services() { [[ "$(query 'count(count by (job) (http_requests_total{job=~".+-service"}))' | jq -r '.data.result[0].value[1]')" == "8" ]]; }
+wait_for "Prometheus scrapes http_requests_total from all 8 services" 40 prom_has_all_services
 check "Prometheus loaded the alert rules" "$(curl -s localhost:9090/api/v1/rules | jq '[.data.groups[].rules[]] | length')" "9"
 es_has_correlation() { [[ "$(curl -s "localhost:9200/ecommerce-logs-*/_search?q=correlationId:e2e-order-flow&size=0" -H 'Content-Type: application/json' -d '{"aggs":{"s":{"terms":{"field":"service"}}}}' | jq '.aggregations.s.buckets | length')" -ge 5 ]]; }
 wait_for "Elasticsearch: logs of >= 5 services share correlationId e2e-order-flow" 30 es_has_correlation

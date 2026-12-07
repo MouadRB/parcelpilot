@@ -4,7 +4,7 @@
 # Phase 7 builds versioned images for Kubernetes:
 #   docker build --build-arg SERVICE=order-service --build-arg APP_VERSION=1.0 -t order-service:1.0 .
 # The dependency and build stages are identical for all services, so Docker
-# builds them once and reuses the cache for the 7 images.
+# builds them once and reuses the cache for the 8 images.
 
 # ---------------------------------------------------------------- dependencies
 FROM node:22-alpine AS deps
@@ -18,6 +18,7 @@ COPY services/order-service/package.json services/order-service/
 COPY services/payment-service/package.json services/payment-service/
 COPY services/shipping-service/package.json services/shipping-service/
 COPY services/notification-service/package.json services/notification-service/
+COPY services/cart-service/package.json services/cart-service/
 RUN npm ci --no-audit --no-fund
 
 # ----------------------------------------------------------------------- build

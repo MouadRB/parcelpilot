@@ -1,0 +1,17 @@
+{
+  "name": "@ecom/cart-service",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cart bounded context: shopping carts stored in Amazon DynamoDB",
+  "main": "dist/index.js",
+  "scripts": {
+    "start": "node --enable-source-maps -r @ecom/common/tracing dist/index.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "3.1175.0",
+    "@aws-sdk/lib-dynamodb": "3.1175.0",
+    "@ecom/common": "*",
+    "express": "^5.1.0",
+    "zod": "^3.23.8"
+  }
+}

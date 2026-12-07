@@ -1,6 +1,6 @@
 import { Database, SERVICE_NAME, createApp, createGauge, env, envInt, finalizeApp, logger, startServer } from '@ecom/common';
 import { InventoryRepository, Product, SCHEMA } from './repository';
-import { internalRouter, publicRouter } from './routes';
+import { catalogRouter, internalRouter, publicRouter } from './routes';
 import { SEED_PRODUCTS } from './seed';
 
 const stockLevel = createGauge({
@@ -57,6 +57,7 @@ async function main(): Promise<void> {
   timer.unref();
 
   const app = createApp({ healthChecks: [{ name: 'database', critical: true, check: () => db.healthCheck() }] });
+  app.use('/catalog', catalogRouter(inventory));
   app.use('/products', publicRouter(inventory));
   app.use('/internal', internalRouter(inventory));
   finalizeApp(app);
