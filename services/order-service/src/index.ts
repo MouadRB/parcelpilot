@@ -29,7 +29,15 @@ async function main(): Promise<void> {
   const outbox = new Outbox(db, broker);
   const orders = new OrderRepository(db);
   const clients = createClients();
-  const service = new OrderService(db, orders, outbox, clients, mode, envInt('CUSTOMER_CACHE_TTL_SECONDS', 3600));
+  const service = new OrderService(
+    db,
+    orders,
+    outbox,
+    clients,
+    mode,
+    envInt('CUSTOMER_CACHE_TTL_SECONDS', 3600),
+    envInt('SHIPMENT_RECOVERY_AFTER_SECONDS', 300),
+  );
 
   // Events consumed in both modes: deferred payment results and shipment progress
   await broker.consume<{ orderId: string; paymentId: string; reason?: string | null }>({

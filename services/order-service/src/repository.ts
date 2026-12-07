@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS order_status_history (
   changed_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS order_status_history_order_idx ON order_status_history (order_id, id);
+
+-- last time the reconciler re-requested a shipment for a PAID order (throttles the recovery)
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_requested_at TIMESTAMPTZ;
 ${OUTBOX_SCHEMA}
 `;
 
@@ -381,6 +384,37 @@ export class OrderRepository {
       [olderThanSeconds, limit],
     );
     return this.loadAll(rows.map((row) => row.id));
+  }
+
+  /**
+   * PAID orders that still have no shipment after `olderThanSeconds` (e.g. the
+   * shipment request was dead-lettered while the Order Service was down), and
+   * whose shipment was not re-requested within that same delay.
+   */
+  async findUnshipped(olderThanSeconds: number, limit = 20): Promise<OrderWithPaymentMethod[]> {
+    const { rows } = await this.db.query<{ id: string }>(
+      'orders.find_unshipped',
+      `SELECT id FROM orders
+       WHERE status = 'PAID' AND shipment_id IS NULL
+         AND updated_at < now() - make_interval(secs => $1)
+         AND (shipment_requested_at IS NULL OR shipment_requested_at < now() - make_interval(secs => $1))
+       ORDER BY updated_at LIMIT $2`,
+      [olderThanSeconds, limit],
+    );
+    return this.loadAll(rows.map((row) => row.id));
+  }
+
+  /** Records a shipment re-request; false when the order no longer needs one (guards concurrent replicas). */
+  async markShipmentRequested(id: string, olderThanSeconds: number, client: Queryable): Promise<boolean> {
+    const result = await this.db.query(
+      'orders.mark_shipment_requested',
+      `UPDATE orders SET shipment_requested_at = now()
+       WHERE id = $1 AND status = 'PAID' AND shipment_id IS NULL
+         AND (shipment_requested_at IS NULL OR shipment_requested_at < now() - make_interval(secs => $2))`,
+      [id, olderThanSeconds],
+      client,
+    );
+    return (result.rowCount ?? 0) > 0;
   }
 
   async countByStatus(): Promise<Array<{ status: OrderStatus; count: number }>> {

@@ -80,3 +80,12 @@ groups:
         annotations:
           summary: 'Messages in dead letter queue {{ $labels.queue }}'
           description: 'Some messages could not be processed and were parked in {{ $labels.queue }}.'
+
+      - alert: OutboxMessagesParked
+        expr: increase(outbox_messages_parked_total[15m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Outbox messages parked by {{ $labels.service }}'
+          description: '{{ $labels.service }} gave up publishing {{ $labels.type }} events after repeated RabbitMQ failures. Action: fix the cause, then re-publish with UPDATE outbox SET parked_at = NULL, next_attempt_at = NULL, attempts = 0 WHERE parked_at IS NOT NULL.'

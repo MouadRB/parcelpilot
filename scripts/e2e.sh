@@ -186,14 +186,17 @@ done
 query() { curl -s "http://localhost:9090/api/v1/query" --data-urlencode "query=$1"; }
 prom_has_all_services() { [[ "$(query 'count(count by (job) (http_requests_total{job=~".+-service"}))' | jq -r '.data.result[0].value[1]')" == "7" ]]; }
 wait_for "Prometheus scrapes http_requests_total from all 7 services" 40 prom_has_all_services
-check "Prometheus loaded the alert rules" "$(curl -s localhost:9090/api/v1/rules | jq '[.data.groups[].rules[]] | length')" "8"
+check "Prometheus loaded the alert rules" "$(curl -s localhost:9090/api/v1/rules | jq '[.data.groups[].rules[]] | length')" "9"
 es_has_correlation() { [[ "$(curl -s "localhost:9200/ecommerce-logs-*/_search?q=correlationId:e2e-order-flow&size=0" -H 'Content-Type: application/json' -d '{"aggs":{"s":{"terms":{"field":"service"}}}}' | jq '.aggregations.s.buckets | length')" -ge 5 ]]; }
 wait_for "Elasticsearch: logs of >= 5 services share correlationId e2e-order-flow" 30 es_has_correlation
 es_has_error() { [[ "$(curl -s "localhost:9200/ecommerce-logs-*/_count" -H 'Content-Type: application/json' -d '{"query":{"bool":{"must":[{"term":{"correlationId":"e2e-insufficient-stock"}},{"term":{"level":"ERROR"}}]}}}' | jq .count)" -ge 1 ]]; }
 wait_for "Elasticsearch: failed order has an ERROR log (Kibana root-cause search)" 30 es_has_error
 check "Kibana data view provisioned" "$(curl -s localhost:5601/api/data_views/data_view/ecommerce-logs | jq -r .data_view.title)" "ecommerce-logs-*"
-check "Grafana has the 4 dashboards" "$(curl -s -u admin:admin 'localhost:3000/api/search?tag=ecommerce' | jq length)" "4"
+# 4 Phase 6 dashboards + the Phase 7 "5 - Kubernetes" dashboard
+check "Grafana has the 5 dashboards" "$(curl -s -u admin:admin 'localhost:3000/api/search?tag=ecommerce' | jq length)" "5"
 check "Grafana Prometheus datasource is healthy" "$(curl -s -u admin:admin localhost:3000/api/datasources/uid/prometheus/health | jq -r .status)" "OK"
-check "Jaeger received traces from the gateway and the services" "$(curl -s localhost:16686/api/services | jq '.data | length >= 8')" "true"
+# spans are exported in batches (a few seconds after the requests): poll instead of checking once
+jaeger_has_services() { [[ "$(curl -s localhost:16686/api/services | jq '.data | length >= 8')" == "true" ]]; }
+wait_for "Jaeger received traces from the gateway and the services" 30 jaeger_has_services
 
 summary

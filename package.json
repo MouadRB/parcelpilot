@@ -20,6 +20,7 @@
     "test": "tsc -b && vitest run"
   },
   "devDependencies": {
+    "@testcontainers/postgresql": "^12.2.1",
     "@types/amqplib": "^0.10.5",
     "@types/bcryptjs": "^2.4.6",
     "@types/express": "^5.0.0",

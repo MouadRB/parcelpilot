@@ -34,6 +34,15 @@ const TRANSITIONS: Record<ShipmentStatus, ShipmentStatus[]> = {
   CANCELLED: [],
 };
 
+const createdEvent = (shipment: Shipment) => ({
+  shipmentId: shipment.id,
+  orderId: shipment.orderId,
+  customerId: shipment.customerId,
+  carrier: shipment.carrier,
+  trackingNumber: shipment.trackingNumber,
+  estimatedDelivery: shipment.estimatedDelivery,
+});
+
 interface OrderDto {
   id: string;
   customerId: string;
@@ -61,16 +70,7 @@ export class ShippingService {
         throw conflict('ORDER_CANCELLED', `Order ${input.orderId} was cancelled: no shipment`);
       }
       const shipment = await this.shipments.insertIfAbsent(client, input);
-      if (shipment) {
-        await this.outbox.addEvent(client, 'shipment.created', {
-          shipmentId: shipment.id,
-          orderId: shipment.orderId,
-          customerId: shipment.customerId,
-          carrier: shipment.carrier,
-          trackingNumber: shipment.trackingNumber,
-          estimatedDelivery: shipment.estimatedDelivery,
-        });
-      }
+      if (shipment) await this.outbox.addEvent(client, 'shipment.created', createdEvent(shipment));
       return shipment;
     });
     if (!inserted) {
@@ -96,7 +96,14 @@ export class ShippingService {
    * deferred shipping request. Fetches the order details over REST (hybrid example).
    */
   async createForOrder(orderId: string, trigger: 'event' | 'queue'): Promise<void> {
-    if (await this.shipments.findByOrderId(orderId)) return;
+    const existing = await this.shipments.findByOrderId(orderId);
+    if (existing) {
+      // An explicit request (Order Service fallback or reconciler) for an order that
+      // already ships means the Order Service missed shipment.created: send it again
+      // (the order transition and the notification are idempotent).
+      if (trigger === 'queue' && existing.status !== 'CANCELLED') await this.reemitCreated(existing);
+      return;
+    }
     let order: OrderDto;
     try {
       order = await this.orders.get<OrderDto>(`/internal/orders/${orderId}`);
@@ -122,6 +129,15 @@ export class ShippingService {
       if ((error as { code?: string }).code !== 'ORDER_CANCELLED') throw error;
       logger.info('shipment.skipped', 'Order was cancelled: no shipment created', { orderId });
     }
+  }
+
+  private async reemitCreated(shipment: Shipment): Promise<void> {
+    await this.db.transaction((client) => this.outbox.addEvent(client, 'shipment.created', createdEvent(shipment)));
+    this.outbox.flush();
+    logger.info('shipment.reemitted', 'Shipment already exists: shipment.created sent again', {
+      orderId: shipment.orderId,
+      shipmentId: shipment.id,
+    });
   }
 
   /** order.cancelled: compensation, cancels the shipment if it has not been dispatched. */

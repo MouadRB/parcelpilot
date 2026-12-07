@@ -92,6 +92,8 @@ export class OrderService {
     private readonly clients: Clients,
     readonly mode: CommunicationMode,
     customerCacheTtlSeconds: number,
+    /** A PAID order without shipment after this delay gets its shipment re-requested. */
+    private readonly shipmentRecoveryAfterSeconds = 300,
   ) {
     this.customerCache = new NodeCache({ stdTTL: customerCacheTtlSeconds, useClones: true });
   }
@@ -470,6 +472,30 @@ export class OrderService {
         await this.releaseInventory(failed);
       }
     }
+    for (const order of await this.orders.findUnshipped(this.shipmentRecoveryAfterSeconds)) {
+      await this.requestShipment(order);
+    }
+  }
+
+  /**
+   * Safety net for paid orders that never shipped: in hybrid mode the shipment is
+   * created from the payment.completed event, and that message is dead-lettered if
+   * the Shipping Service cannot fetch the order (Order Service down) for too long.
+   * The request is idempotent on the Shipping side (one shipment per order, and an
+   * existing shipment re-emits shipment.created so this order catches up).
+   */
+  private async requestShipment(order: Order): Promise<void> {
+    const requested = await this.db.transaction(async (client) => {
+      if (!(await this.orders.markShipmentRequested(order.id, this.shipmentRecoveryAfterSeconds, client))) return false;
+      await this.outbox.addToQueue(client, SHIPPING_REQUESTS_QUEUE, 'shipment.requested', { orderId: order.id });
+      return true;
+    });
+    if (!requested) return;
+    this.outbox.flush();
+    logger.warn('order.shipment_rerequested', 'Paid order has no shipment: shipment re-requested', {
+      orderId: order.id,
+      customerId: order.customerId,
+    });
   }
 
   // ================================================================== helpers

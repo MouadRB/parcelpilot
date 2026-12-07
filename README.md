@@ -59,10 +59,14 @@ debugging. Clients are meant to go through the gateway.
 ```
 
 Unit tests cover retry/backoff, the resilient HTTP client (retry, timeout,
-circuit breaker against a real HTTP server), JWT, and RBAC:
+circuit breaker against a real HTTP server), JWT, and RBAC. Integration tests
+run against a throwaway PostgreSQL started with Testcontainers (Docker must be
+running): the transactional outbox relay, and the order orchestration (both
+communication modes, every failure branch, deferred payments, cancellation,
+reconciler) with fake downstream services:
 
 ```bash
-docker run --rm -v "$PWD":/app -w /app node:22-alpine sh -c "npm ci && npm test"
+npm ci && npm test
 ```
 
 ---
@@ -157,7 +161,10 @@ modes never produces duplicates.
 
 * **Transactional outbox.** An event is stored in the same database
   transaction as the state change, then relayed to RabbitMQ with publisher
-  confirms. No event is lost if RabbitMQ is down.
+  confirms. No event is lost if RabbitMQ is down. A message that fails to
+  publish is retried with exponential backoff (it never blocks the messages
+  behind it) and is parked after `OUTBOX_MAX_ATTEMPTS` (15) failures
+  (`OutboxMessagesParked` alert).
 * **Idempotency everywhere.** Reservations, payments and shipments are
   unique per `orderId`, and notifications are de-duplicated. Retries and
   at-least-once delivery are therefore safe.
@@ -170,7 +177,9 @@ modes never produces duplicates.
 * **Compensations and reconciler.** Failed or cancelled orders release
   their stock, cancelled paid orders are refunded, and a not-yet-dispatched
   shipment is cancelled. A periodic reconciler retries any compensation that
-  could not run immediately.
+  could not run immediately, and re-requests the shipment of a PAID order that
+  still has none after `SHIPMENT_RECOVERY_AFTER_SECONDS` (300 s), e.g. because
+  the shipment request was dead-lettered while the Order Service was down.
 
 Order statuses: `PENDING → PAID → SHIPPED → DELIVERED`, with
 `PENDING_PAYMENT` for a deferred payment, and the terminal states `FAILED`,
@@ -424,7 +433,7 @@ autoscaling. It is filled by the in-cluster Prometheus of Phase 7.
 | ServiceDown | `/ready` probe failing for 1 min | critical |
 | MetricsEndpointDown | scrape failing for 1 min | critical |
 | HighMemoryUsage | > 80% of the container memory limit for 10 min | warning |
-| LowStock, DeadLetteredMessages | extra business and operational alerts | warning |
+| LowStock, DeadLetteredMessages, OutboxMessagesParked | extra business and operational alerts | warning |
 
 Alertmanager posts each alert to the notification-service, which "pages
 on-call": the alert is logged with `eventType: alert.received` and stored as
