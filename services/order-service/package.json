@@ -1,0 +1,16 @@
+{
+  "name": "@ecom/order-service",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Order bounded context: order lifecycle and orchestration",
+  "main": "dist/index.js",
+  "scripts": {
+    "start": "node --enable-source-maps -r @ecom/common/tracing dist/index.js"
+  },
+  "dependencies": {
+    "@ecom/common": "*",
+    "express": "^5.1.0",
+    "node-cache": "^5.1.2",
+    "zod": "^3.23.8"
+  }
+}

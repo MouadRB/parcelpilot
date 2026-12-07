@@ -1,0 +1,390 @@
+# API Gateway (Phase 3 NGINX gateway, now the entry point of the cluster):
+# ConfigMap (configuration files) + Deployment (2 replicas) + Service.
+#
+# After editing the ConfigMap: kubectl rollout restart deployment/api-gateway -n ecommerce
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-gateway-config
+  namespace: ecommerce
+  labels: { app: api-gateway }
+data:
+  nginx.conf: |
+    # =============================================================================
+    # API Gateway in Kubernetes (Phase 7) - adapted from gateway/nginx.conf
+    #   * upstreams are Kubernetes Service names: one stable virtual IP per service,
+    #     kube-proxy spreads the connections over the READY pods
+    #   * no upstream keepalive: kube-proxy balances per TCP connection, so a
+    #     reused connection would always hit the same pod
+    #   * readiness aggregation on GET /health, X-Gateway-Pod response header
+    #   * no OpenTelemetry module (Jaeger is not deployed in the cluster)
+    # =============================================================================
+    load_module modules/ngx_http_js_module.so;
+
+    worker_processes 2;
+    error_log /dev/stderr warn;
+    pid /run/nginx.pid;
+
+    events {
+        worker_connections 1024;
+    }
+
+    http {
+        include      /etc/nginx/mime.types;
+        default_type application/json;
+        server_tokens off;
+        sendfile on;
+        keepalive_timeout 65;
+        client_max_body_size 1m;
+        uninitialized_variable_warn off;
+
+        js_import health from /etc/nginx/k8s/health.js;
+
+        # ----------------------------------------------------------- correlation id
+        map $request_id $generated_correlation_id {
+            "~^(?<p1>[0-9a-f]{8})(?<p2>[0-9a-f]{4})(?<p3>[0-9a-f]{4})(?<p4>[0-9a-f]{4})(?<p5>[0-9a-f]{12})$" "$p1-$p2-$p3-$p4-$p5";
+            default $request_id;
+        }
+        map $http_x_correlation_id $correlation_id {
+            "~^[A-Za-z0-9._:-]{1,128}$" $http_x_correlation_id;
+            default $generated_correlation_id;
+        }
+
+        # --------------------------------------------------------------------- CORS
+        map $http_origin $cors_origin {
+            default "";
+            "~^https?://localhost(:[0-9]+)?$" $http_origin;
+            "~^https?://127\.0\.0\.1(:[0-9]+)?$" $http_origin;
+        }
+
+        # ------------------------------------------------------------ rate limiting
+        # Behind `kubectl port-forward` (127.0.0.1) or a NodePort (SNAT to the node
+        # IP) every client has the same address, so a per-IP limit acts as a global
+        # limit per gateway pod: it is raised for the load test (T4).
+        limit_req_zone $binary_remote_addr zone=api_per_ip:10m rate=1000r/s;
+        limit_req_zone $binary_remote_addr zone=auth_per_ip:10m rate=50r/s;
+        limit_conn_zone $binary_remote_addr zone=conn_per_ip:10m;
+        limit_req_status 429;
+        limit_conn_status 429;
+
+        # ---------------------------------------------------------- access logging
+        log_format json_access escape=json
+            '{"timestamp":"$time_iso8601","service":"api-gateway","pod":"$hostname","level":"INFO",'
+            '"eventType":"http.access","correlationId":"$correlation_id",'
+            '"method":"$request_method","path":"$request_uri","statusCode":$status,'
+            '"requestTimeSeconds":$request_time,"upstream":"$upstream_addr","upstreamPod":"$upstream_http_x_pod_name",'
+            '"upstreamStatus":"$upstream_status","upstreamResponseTime":"$upstream_response_time",'
+            '"bytesSent":$body_bytes_sent,"clientIp":"$remote_addr","userId":"$auth_user_id",'
+            '"userRole":"$auth_user_role","userAgent":"$http_user_agent"}';
+        access_log /dev/stdout json_access;
+
+        # ---------------------------------------------------------------- upstreams
+        # A Service name resolves to its ClusterIP, which never changes while the
+        # Service exists: no re-resolution is needed when pods are recreated.
+        upstream auth_service         { server auth-service:3007; }
+        upstream customer_service     { server customer-service:3001; }
+        upstream inventory_service    { server inventory-service:3002; }
+        upstream order_service        { server order-service:3003; }
+        upstream payment_service      { server payment-service:3004; }
+        upstream shipping_service     { server shipping-service:3005; }
+        upstream notification_service { server notification-service:3006; }
+
+        server {
+            listen 8080;
+            server_name _;
+
+            # ------------------------------------------- request transformation
+            proxy_http_version 1.1;
+            proxy_set_header Connection "close";
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Correlation-ID $correlation_id;
+            proxy_set_header X-Request-Start "t=$msec";
+            proxy_set_header X-Gateway "ecommerce-api-gateway";
+            # user context propagation (empty = header removed, clients cannot spoof it)
+            proxy_set_header X-User-Id $auth_user_id;
+            proxy_set_header X-User-Role $auth_user_role;
+            proxy_set_header X-User-Email $auth_user_email;
+            proxy_set_header X-Customer-Id $auth_customer_id;
+            proxy_set_header X-Internal-Token "";
+
+            proxy_connect_timeout 3s;
+            proxy_send_timeout 30s;
+            proxy_read_timeout 90s;
+            proxy_next_upstream off;
+
+            # ------------------------------------------ response transformation
+            # X-Pod-Name (the pod that handled the request) is passed through
+            proxy_hide_header X-Powered-By;
+            proxy_hide_header X-Correlation-ID;
+            add_header X-Correlation-ID $correlation_id always;
+            add_header X-Gateway-Pod $hostname always;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header X-Frame-Options "DENY" always;
+            add_header Referrer-Policy "no-referrer" always;
+            add_header Access-Control-Allow-Origin $cors_origin always;
+            add_header Access-Control-Allow-Credentials "true" always;
+            add_header Access-Control-Allow-Methods "GET, POST, PUT, PATCH, DELETE, OPTIONS" always;
+            add_header Access-Control-Allow-Headers "Authorization, Content-Type, X-Correlation-ID" always;
+            add_header Access-Control-Expose-Headers "X-Correlation-ID, X-Pod-Name, X-Gateway-Pod, X-App-Version, RateLimit, RateLimit-Policy, Retry-After" always;
+            add_header Access-Control-Max-Age "600" always;
+            add_header Vary "Origin" always;
+
+            if ($request_method = OPTIONS) {
+                return 204;
+            }
+
+            limit_conn conn_per_ip 1000;
+
+            # ---------------------------------------------------- JSON error pages
+            error_page 401 = @unauthorized;
+            error_page 403 = @forbidden;
+            error_page 404 = @not_found;
+            error_page 429 = @too_many_requests;
+            error_page 500 = @internal_error;
+            error_page 502 503 = @service_unavailable;
+            error_page 504 = @gateway_timeout;
+
+            location @unauthorized {
+                return 401 '{"error":{"code":"UNAUTHORIZED","message":"Missing, invalid or expired access token"},"correlationId":"$correlation_id"}';
+            }
+            location @forbidden {
+                return 403 '{"error":{"code":"FORBIDDEN","message":"Access denied"},"correlationId":"$correlation_id"}';
+            }
+            location @not_found {
+                return 404 '{"error":{"code":"ROUTE_NOT_FOUND","message":"No route for $request_method $uri"},"correlationId":"$correlation_id"}';
+            }
+            location @too_many_requests {
+                return 429 '{"error":{"code":"RATE_LIMIT_EXCEEDED","message":"Too many requests, slow down"},"correlationId":"$correlation_id"}';
+            }
+            location @internal_error {
+                return 500 '{"error":{"code":"GATEWAY_ERROR","message":"The gateway could not process the request"},"correlationId":"$correlation_id"}';
+            }
+            location @service_unavailable {
+                return 503 '{"error":{"code":"SERVICE_UNAVAILABLE","message":"The upstream service is unavailable"},"correlationId":"$correlation_id"}';
+            }
+            location @gateway_timeout {
+                return 504 '{"error":{"code":"GATEWAY_TIMEOUT","message":"The upstream service did not answer in time"},"correlationId":"$correlation_id"}';
+            }
+
+            # --------------------------------------------- JWT validation (auth_request)
+            location = /_auth {
+                internal;
+                proxy_pass http://auth_service/auth/verify;
+                proxy_pass_request_body off;
+                proxy_set_header Content-Length "";
+                proxy_set_header Authorization $http_authorization;
+                proxy_set_header X-Correlation-ID $correlation_id;
+                proxy_set_header X-Original-URI $request_uri;
+                proxy_set_header X-Original-Method $request_method;
+                proxy_connect_timeout 2s;
+                proxy_read_timeout 3s;
+            }
+
+            # -------------------------------------------------- health aggregation
+            location = /health {
+                js_content health.aggregate;
+            }
+            # liveness / readiness probes of the gateway pods themselves
+            location = /gateway/health {
+                access_log off;
+                return 200 '{"status":"UP","service":"api-gateway","pod":"$hostname"}';
+            }
+            location /_health/ {
+                internal;
+                access_log off;
+                proxy_connect_timeout 1s;
+                proxy_read_timeout 3s;
+                subrequest_output_buffer_size 16k;
+                location = /_health/auth-service         { proxy_pass http://auth_service/ready; }
+                location = /_health/customer-service     { proxy_pass http://customer_service/ready; }
+                location = /_health/inventory-service    { proxy_pass http://inventory_service/ready; }
+                location = /_health/order-service        { proxy_pass http://order_service/ready; }
+                location = /_health/payment-service      { proxy_pass http://payment_service/ready; }
+                location = /_health/shipping-service     { proxy_pass http://shipping_service/ready; }
+                location = /_health/notification-service { proxy_pass http://notification_service/ready; }
+            }
+
+            # ------------------------------------------------- public: authentication
+            location /auth/ {
+                limit_req zone=auth_per_ip burst=100 nodelay;
+                proxy_pass http://auth_service;
+            }
+
+            # ------------------------------------------- protected: valid JWT required
+            location /api/users {
+                include /etc/nginx/k8s/jwt-auth.conf;
+                proxy_pass http://auth_service/users;
+            }
+            location /api/customers {
+                include /etc/nginx/k8s/jwt-auth.conf;
+                proxy_pass http://customer_service/customers;
+            }
+            location /api/products {
+                include /etc/nginx/k8s/jwt-auth.conf;
+                proxy_pass http://inventory_service/products;
+            }
+            location /api/orders {
+                include /etc/nginx/k8s/jwt-auth.conf;
+                proxy_pass http://order_service/orders;
+            }
+            location /api/resilience {
+                include /etc/nginx/k8s/jwt-auth.conf;
+                proxy_pass http://order_service/resilience;
+            }
+            location /api/payments {
+                include /etc/nginx/k8s/jwt-auth.conf;
+                proxy_pass http://payment_service/payments;
+            }
+            location /api/shipments {
+                include /etc/nginx/k8s/jwt-auth.conf;
+                proxy_pass http://shipping_service/shipments;
+            }
+            location /api/notifications {
+                include /etc/nginx/k8s/jwt-auth.conf;
+                proxy_pass http://notification_service/notifications;
+            }
+
+            # anything else (including the services' /internal endpoints) is not routed
+            location / {
+                return 404;
+            }
+        }
+    }
+
+  jwt-auth.conf: |
+    # Validates the JWT with the auth-service before proxying (Phase 4) and
+    # captures the user context returned in the X-User-* response headers.
+    limit_req zone=api_per_ip burst=2000 nodelay;
+    auth_request /_auth;
+    auth_request_set $auth_user_id     $upstream_http_x_user_id;
+    auth_request_set $auth_user_role   $upstream_http_x_user_role;
+    auth_request_set $auth_user_email  $upstream_http_x_user_email;
+    auth_request_set $auth_customer_id $upstream_http_x_customer_id;
+
+  # identical to gateway/njs/health.js
+  health.js: |
+    /**
+     * Health check aggregation: GET /health on the gateway queries the readiness
+     * endpoint (/ready, dependencies included) of every service in parallel (NGINX
+     * subrequests) and returns one consolidated status.
+     */
+    var SERVICES = [
+      'auth-service',
+      'customer-service',
+      'inventory-service',
+      'order-service',
+      'payment-service',
+      'shipping-service',
+      'notification-service',
+    ];
+
+    function check(r, name) {
+      var startedAt = Date.now();
+      return r.subrequest('/_health/' + name).then(
+        function (reply) {
+          var details = null;
+          try {
+            details = JSON.parse(reply.responseText);
+          } catch (e) {
+            details = null;
+          }
+          var status = reply.status === 200 ? (details && details.status) || 'UP' : 'DOWN';
+          return {
+            service: name,
+            status: status,
+            httpStatus: reply.status,
+            responseTimeMs: Date.now() - startedAt,
+            checks: details && details.checks ? details.checks : {},
+          };
+        },
+        function (error) {
+          return { service: name, status: 'DOWN', error: String(error), responseTimeMs: Date.now() - startedAt };
+        }
+      );
+    }
+
+    function aggregate(r) {
+      Promise.all(SERVICES.map(function (name) { return check(r, name); })).then(function (results) {
+        var down = results.filter(function (s) { return s.status === 'DOWN'; }).length;
+        var degraded = results.filter(function (s) { return s.status === 'DEGRADED'; }).length;
+        var status = down === results.length ? 'DOWN' : down > 0 || degraded > 0 ? 'DEGRADED' : 'UP';
+        var body = {
+          status: status,
+          gateway: 'UP',
+          timestamp: new Date().toISOString(),
+          summary: { total: results.length, up: results.length - down - degraded, degraded: degraded, down: down },
+          services: results,
+        };
+        r.headersOut['Content-Type'] = 'application/json';
+        r.return(down > 0 ? 503 : 200, JSON.stringify(body));
+      });
+    }
+
+    export default { aggregate };
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: ecommerce
+  labels: { app: api-gateway, tier: gateway }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: { app: api-gateway }
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  template:
+    metadata:
+      labels: { app: api-gateway, tier: gateway }
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: nginx
+          image: nginx:1.28.0-alpine-otel
+          imagePullPolicy: IfNotPresent
+          args: ["nginx", "-c", "/etc/nginx/k8s/nginx.conf", "-g", "daemon off;"]
+          ports:
+            - { name: http, containerPort: 8080 }
+          resources:
+            requests: { cpu: 100m, memory: 32Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          livenessProbe:
+            httpGet: { path: /gateway/health, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /gateway/health, port: http }
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          lifecycle:
+            preStop:
+              exec: { command: ["sleep", "5"] }
+          volumeMounts:
+            - { name: config, mountPath: /etc/nginx/k8s, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: api-gateway-config }
+---
+# Entry point of the cluster:
+#   kubectl port-forward svc/api-gateway 8080:80 -n ecommerce   -> http://localhost:8080
+#   or the NodePort 30080 (kind/k3d clusters created from k8s/cluster map it to
+#   http://localhost:30080; minikube: `minikube service api-gateway -n ecommerce --url`)
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  namespace: ecommerce
+  labels: { app: api-gateway }
+spec:
+  type: NodePort
+  selector: { app: api-gateway }
+  ports:
+    - { name: http, port: 80, targetPort: http, nodePort: 30080 }

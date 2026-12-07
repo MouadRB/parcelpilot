@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/common" },
+    { "path": "services/auth-service" },
+    { "path": "services/customer-service" },
+    { "path": "services/inventory-service" },
+    { "path": "services/order-service" },
+    { "path": "services/payment-service" },
+    { "path": "services/shipping-service" },
+    { "path": "services/notification-service" }
+  ]
+}

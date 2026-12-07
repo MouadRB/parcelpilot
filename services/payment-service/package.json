@@ -1,0 +1,15 @@
+{
+  "name": "@ecom/payment-service",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Payment bounded context: payment processing (simulated gateway)",
+  "main": "dist/index.js",
+  "scripts": {
+    "start": "node --enable-source-maps -r @ecom/common/tracing dist/index.js"
+  },
+  "dependencies": {
+    "@ecom/common": "*",
+    "express": "^5.1.0",
+    "zod": "^3.23.8"
+  }
+}

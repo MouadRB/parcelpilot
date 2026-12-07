@@ -1,0 +1,33 @@
+{
+  "name": "ecommerce-order-management",
+  "version": "1.0.0",
+  "private": true,
+  "description": "COSE TP3 - Distributed e-commerce order management system (Express + TypeScript microservices)",
+  "workspaces": [
+    "packages/common",
+    "services/auth-service",
+    "services/customer-service",
+    "services/inventory-service",
+    "services/order-service",
+    "services/payment-service",
+    "services/shipping-service",
+    "services/notification-service"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "tsc -b --clean",
+    "typecheck": "tsc -b",
+    "test": "tsc -b && vitest run"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.5",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/express": "^5.0.0",
+    "@types/jsonwebtoken": "^9.0.7",
+    "@types/node": "^22.10.0",
+    "@types/opossum": "^8.1.8",
+    "@types/pg": "^8.11.10",
+    "typescript": "~5.6.3",
+    "vitest": "^2.1.8"
+  }
+}

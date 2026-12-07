@@ -1,0 +1,73 @@
+# Prometheus: scrapes every service /metrics every 15 seconds (Phase 6 - Feature 4)
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    system: ecommerce
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
+scrape_configs:
+  # ---- microservices (job = service name)
+  - job_name: auth-service
+    static_configs: [{ targets: ['auth-service:3007'] }]
+  - job_name: customer-service
+    static_configs: [{ targets: ['customer-service:3001'] }]
+  - job_name: inventory-service
+    static_configs: [{ targets: ['inventory-service:3002'] }]
+  - job_name: order-service
+    static_configs: [{ targets: ['order-service:3003'] }]
+  - job_name: payment-service
+    static_configs: [{ targets: ['payment-service:3004'] }]
+  - job_name: shipping-service
+    static_configs: [{ targets: ['shipping-service:3005'] }]
+  - job_name: notification-service
+    static_configs: [{ targets: ['notification-service:3006'] }]
+
+  # ---- /ready probes (blackbox exporter) used by the "Service Down" alert
+  - job_name: service-health
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ['http://auth-service:3007/ready']
+        labels: { service: auth-service }
+      - targets: ['http://customer-service:3001/ready']
+        labels: { service: customer-service }
+      - targets: ['http://inventory-service:3002/ready']
+        labels: { service: inventory-service }
+      - targets: ['http://order-service:3003/ready']
+        labels: { service: order-service }
+      - targets: ['http://payment-service:3004/ready']
+        labels: { service: payment-service }
+      - targets: ['http://shipping-service:3005/ready']
+        labels: { service: shipping-service }
+      - targets: ['http://notification-service:3006/ready']
+        labels: { service: notification-service }
+      - targets: ['http://api-gateway:8080/gateway/health']
+        labels: { service: api-gateway }
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # ---- infrastructure
+  - job_name: rabbitmq
+    static_configs: [{ targets: ['rabbitmq:15692'] }]
+  # per-queue depth (rabbitmq_detailed_queue_messages{queue=...})
+  - job_name: rabbitmq-queues
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics]
+    static_configs: [{ targets: ['rabbitmq:15692'] }]
+  - job_name: prometheus
+    static_configs: [{ targets: ['localhost:9090'] }]

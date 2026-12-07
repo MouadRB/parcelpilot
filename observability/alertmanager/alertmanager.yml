@@ -1,0 +1,29 @@
+# Alertmanager: groups alerts and sends them to the notification-service
+# webhook, which "pages" the on-call engineer (logged + stored).
+# The bearer credential must match INTERNAL_API_KEY of the notification-service.
+route:
+  receiver: notification-service
+  group_by: [alertname, service]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: notification-service
+      group_wait: 5s
+
+inhibit_rules:
+  # a service that is down obviously has errors: only page for the outage
+  - source_matchers: ['alertname="ServiceDown"']
+    target_matchers: ['alertname=~"HighErrorRate|SlowResponseTime"']
+    equal: [service]
+
+receivers:
+  - name: notification-service
+    webhook_configs:
+      - url: http://notification-service:3006/internal/alerts
+        send_resolved: true
+        http_config:
+          authorization:
+            type: Bearer
+            credentials: dev-internal-api-key-change-me

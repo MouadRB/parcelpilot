@@ -1,0 +1,82 @@
+# Alerting rules (Phase 6 - Feature 7). Alertmanager forwards them to the
+# notification-service webhook (simulated on-call paging).
+groups:
+  - name: ecommerce-alerts
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum by (service) (rate(http_requests_total{status=~"5.."}[5m]))
+            /
+            sum by (service) (rate(http_requests_total[5m]))
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'High error rate on {{ $labels.service }}'
+          description: '{{ $labels.service }} 5xx error rate is {{ $value | humanizePercentage }} (> 5% for 5 minutes). Action: page on-call engineer.'
+
+      - alert: SlowResponseTime
+        expr: |
+          histogram_quantile(0.95, sum by (service, le) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Slow responses on {{ $labels.service }}'
+          description: '{{ $labels.service }} p95 response time is {{ $value | humanizeDuration }} (> 1s for 5 minutes). Action: investigate performance.'
+
+      - alert: CircuitBreakerOpen
+        expr: circuit_breaker_state == 1
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Circuit breaker OPEN: {{ $labels.source }} -> {{ $labels.service }}'
+          description: '{{ $labels.source }} stopped calling {{ $labels.service }} (circuit OPEN). Action: check the dependent service.'
+
+      - alert: ServiceDown
+        expr: probe_success{job="service-health"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.service }} is down'
+          description: '{{ $labels.service }} has not answered /ready (not ready or down) for 1 minute. Action: check the service logs.'
+
+      - alert: MetricsEndpointDown
+        expr: up{job=~".+-service"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.job }} metrics endpoint unreachable'
+          description: 'Prometheus cannot scrape {{ $labels.job }} for 1 minute. Action: check the service logs.'
+
+      - alert: HighMemoryUsage
+        expr: process_memory_usage_bytes / process_memory_limit_bytes > 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'High memory usage on {{ $labels.service }}'
+          description: '{{ $labels.service }} uses {{ $value | humanizePercentage }} of its memory limit (> 80% for 10 minutes). Action: check for memory leaks.'
+
+      - alert: LowStock
+        expr: inventory_low_stock_products > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value }} product(s) with low stock'
+          description: 'Some products are at or below their low stock threshold. Action: restock.'
+
+      - alert: DeadLetteredMessages
+        expr: rabbitmq_detailed_queue_messages{queue=~".+\\.dlq"} > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Messages in dead letter queue {{ $labels.queue }}'
+          description: 'Some messages could not be processed and were parked in {{ $labels.queue }}.'

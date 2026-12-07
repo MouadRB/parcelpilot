@@ -1,0 +1,4 @@
+http.host: "0.0.0.0"
+# our services already produce clean JSON: keep their field names (no ECS rewrite)
+pipeline.ecs_compatibility: disabled
+xpack.monitoring.enabled: false

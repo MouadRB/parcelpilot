@@ -1,0 +1,374 @@
+# =============================================================================
+# E-Commerce Order Management System - COSE TP3 (Phases 1 to 6)
+#
+#   docker compose up -d --build
+#
+#   API Gateway  http://localhost:8080      Grafana     http://localhost:3000 (admin/admin)
+#   RabbitMQ UI  http://localhost:15672     Prometheus  http://localhost:9090
+#   Kibana       http://localhost:5601      Alertmanager http://localhost:9093
+#   Jaeger UI    http://localhost:16686
+#
+# Every variable below has a development default; override them in a .env file
+# (see .env.example).
+# =============================================================================
+name: ecommerce
+
+x-service-env: &service-env
+  NODE_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-me-it-must-be-32-chars-min}
+  INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-api-key-change-me}
+  RABBITMQ_URL: amqp://${RABBITMQ_USER:-ecommerce}:${RABBITMQ_PASSWORD:-ecommerce}@rabbitmq:5672
+  COMMUNICATION_MODE: ${COMMUNICATION_MODE:-hybrid}
+  RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+  LOGSTASH_ENABLED: "true"
+  LOGSTASH_HOST: logstash
+  LOGSTASH_PORT: "5000"
+  TRACING_ENABLED: ${TRACING_ENABLED:-true}
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+  OTEL_METRICS_EXPORTER: none
+  OTEL_LOGS_EXPORTER: none
+  CUSTOMER_SERVICE_URL: http://customer-service:3001
+  INVENTORY_SERVICE_URL: http://inventory-service:3002
+  ORDER_SERVICE_URL: http://order-service:3003
+  PAYMENT_SERVICE_URL: http://payment-service:3004
+  SHIPPING_SERVICE_URL: http://shipping-service:3005
+  NOTIFICATION_SERVICE_URL: http://notification-service:3006
+
+x-service: &service
+  restart: unless-stopped
+  mem_limit: 384m
+  networks: [ecommerce]
+
+x-database: &database
+  image: postgres:16-alpine
+  restart: unless-stopped
+  mem_limit: 256m
+  networks: [ecommerce]
+  environment: &database-env
+    POSTGRES_USER: ecommerce
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ecommerce}
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U ecommerce -d $${POSTGRES_DB}"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+
+services:
+  # ===========================================================================
+  # Databases: one PostgreSQL per service (database-per-service pattern)
+  # ===========================================================================
+  auth-db:
+    <<: *database
+    environment: { <<: *database-env, POSTGRES_DB: auth }
+    volumes: [auth-db-data:/var/lib/postgresql/data]
+  customer-db:
+    <<: *database
+    environment: { <<: *database-env, POSTGRES_DB: customers }
+    volumes: [customer-db-data:/var/lib/postgresql/data]
+  inventory-db:
+    <<: *database
+    environment: { <<: *database-env, POSTGRES_DB: inventory }
+    volumes: [inventory-db-data:/var/lib/postgresql/data]
+  order-db:
+    <<: *database
+    environment: { <<: *database-env, POSTGRES_DB: orders }
+    volumes: [order-db-data:/var/lib/postgresql/data]
+  payment-db:
+    <<: *database
+    environment: { <<: *database-env, POSTGRES_DB: payments }
+    volumes: [payment-db-data:/var/lib/postgresql/data]
+  shipping-db:
+    <<: *database
+    environment: { <<: *database-env, POSTGRES_DB: shipping }
+    volumes: [shipping-db-data:/var/lib/postgresql/data]
+  notification-db:
+    <<: *database
+    environment: { <<: *database-env, POSTGRES_DB: notifications }
+    volumes: [notification-db-data:/var/lib/postgresql/data]
+
+  # ===========================================================================
+  # Message broker (Phase 2 - asynchronous communication)
+  # ===========================================================================
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    restart: unless-stopped
+    mem_limit: 512m
+    networks: [ecommerce]
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-ecommerce}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-ecommerce}
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "15672:15672"
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  # ===========================================================================
+  # Microservices (Express + TypeScript) - ports bound to localhost for debugging,
+  # clients must go through the API gateway.
+  # ===========================================================================
+  auth-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: auth-service } }
+    image: ecommerce/auth-service:latest
+    environment:
+      <<: *service-env
+      PORT: "3007"
+      DATABASE_URL: postgres://ecommerce:${POSTGRES_PASSWORD:-ecommerce}@auth-db:5432/auth
+      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
+      REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-604800}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@ecommerce.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@12345}
+      STAFF_EMAIL: ${STAFF_EMAIL:-staff@ecommerce.local}
+      STAFF_PASSWORD: ${STAFF_PASSWORD:-Staff@12345}
+    ports: ["127.0.0.1:3007:3007"]
+    depends_on:
+      auth-db: { condition: service_healthy }
+
+  customer-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: customer-service } }
+    image: ecommerce/customer-service:latest
+    environment:
+      <<: *service-env
+      PORT: "3001"
+      DATABASE_URL: postgres://ecommerce:${POSTGRES_PASSWORD:-ecommerce}@customer-db:5432/customers
+    ports: ["127.0.0.1:3001:3001"]
+    depends_on:
+      customer-db: { condition: service_healthy }
+
+  inventory-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: inventory-service } }
+    image: ecommerce/inventory-service:latest
+    environment:
+      <<: *service-env
+      PORT: "3002"
+      DATABASE_URL: postgres://ecommerce:${POSTGRES_PASSWORD:-ecommerce}@inventory-db:5432/inventory
+    ports: ["127.0.0.1:3002:3002"]
+    depends_on:
+      inventory-db: { condition: service_healthy }
+
+  order-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: order-service } }
+    image: ecommerce/order-service:latest
+    environment:
+      <<: *service-env
+      PORT: "3003"
+      DATABASE_URL: postgres://ecommerce:${POSTGRES_PASSWORD:-ecommerce}@order-db:5432/orders
+      RATE_LIMIT_ORDERS_PER_MINUTE: ${RATE_LIMIT_ORDERS_PER_MINUTE:-10}
+      CUSTOMER_CACHE_TTL_SECONDS: "3600"
+    ports: ["127.0.0.1:3003:3003"]
+    depends_on:
+      order-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  payment-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: payment-service } }
+    image: ecommerce/payment-service:latest
+    environment:
+      <<: *service-env
+      PORT: "3004"
+      DATABASE_URL: postgres://ecommerce:${POSTGRES_PASSWORD:-ecommerce}@payment-db:5432/payments
+      RATE_LIMIT_PAYMENTS_PER_MINUTE: ${RATE_LIMIT_PAYMENTS_PER_MINUTE:-5}
+      PAYMENT_FAILURE_RATE: ${PAYMENT_FAILURE_RATE:-0}
+      PAYMENT_DELAY_MS: ${PAYMENT_DELAY_MS:-0}
+    ports: ["127.0.0.1:3004:3004"]
+    depends_on:
+      payment-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  shipping-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: shipping-service } }
+    image: ecommerce/shipping-service:latest
+    environment:
+      <<: *service-env
+      PORT: "3005"
+      DATABASE_URL: postgres://ecommerce:${POSTGRES_PASSWORD:-ecommerce}@shipping-db:5432/shipping
+    ports: ["127.0.0.1:3005:3005"]
+    depends_on:
+      shipping-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  notification-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: notification-service } }
+    image: ecommerce/notification-service:latest
+    environment:
+      <<: *service-env
+      PORT: "3006"
+      DATABASE_URL: postgres://ecommerce:${POSTGRES_PASSWORD:-ecommerce}@notification-db:5432/notifications
+      ONCALL_EMAIL: oncall@ecommerce.local
+    ports: ["127.0.0.1:3006:3006"]
+    depends_on:
+      notification-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  # ===========================================================================
+  # API Gateway (Phase 3 + 4) - single entry point
+  # ===========================================================================
+  api-gateway:
+    image: nginx:1.28.0-alpine-otel
+    restart: unless-stopped
+    mem_limit: 128m
+    networks: [ecommerce]
+    ports: ["8080:8080"]
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./gateway/snippets:/etc/nginx/snippets:ro
+      - ./gateway/njs:/etc/nginx/njs:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/gateway/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      - auth-service
+      - customer-service
+      - inventory-service
+      - order-service
+      - payment-service
+      - shipping-service
+      - notification-service
+
+  # ===========================================================================
+  # Observability (Phase 6)
+  # ===========================================================================
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    restart: unless-stopped
+    mem_limit: 1536m
+    networks: [ecommerce]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports: ["127.0.0.1:9200:9200"]
+    volumes: [elasticsearch-data:/usr/share/elasticsearch/data]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.15.3
+    restart: unless-stopped
+    mem_limit: 1g
+    networks: [ecommerce]
+    environment:
+      LS_JAVA_OPTS: -Xms256m -Xmx256m
+    volumes:
+      - ./observability/logstash/config/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
+      - ./observability/logstash/pipeline:/usr/share/logstash/pipeline:ro
+      - ./observability/logstash/templates:/usr/share/logstash/templates:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9600 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.3
+    restart: unless-stopped
+    mem_limit: 1g
+    networks: [ecommerce]
+    environment:
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+    ports: ["5601:5601"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:5601/api/status | grep -q '\"level\":\"available\"' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+
+  kibana-setup:
+    image: curlimages/curl:8.10.1
+    restart: "no"
+    networks: [ecommerce]
+    entrypoint: ["sh", "/setup.sh"]
+    volumes: ["./observability/kibana/setup.sh:/setup.sh:ro"]
+    depends_on:
+      kibana: { condition: service_healthy }
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    networks: [ecommerce]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-lifecycle
+    ports: ["9090:9090"]
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    restart: unless-stopped
+    networks: [ecommerce]
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
+    ports: ["9093:9093"]
+    volumes: ["./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro"]
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.25.0
+    restart: unless-stopped
+    networks: [ecommerce]
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes: ["./observability/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro"]
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    restart: unless-stopped
+    networks: [ecommerce]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/1-system-overview.json
+    ports: ["3000:3000"]
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on: [prometheus]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    restart: unless-stopped
+    networks: [ecommerce]
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["16686:16686"]
+
+networks:
+  ecommerce:
+    name: ecommerce
+
+volumes:
+  auth-db-data:
+  customer-db-data:
+  inventory-db-data:
+  order-db-data:
+  payment-db-data:
+  shipping-db-data:
+  notification-db-data:
+  rabbitmq-data:
+  elasticsearch-data:
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,70 @@
+# PostgreSQL database of the shipping-service (database-per-service pattern):
+# a StatefulSet with ONE replica and a persistent volume. Several PostgreSQL
+# replicas would not form a replicated cluster by themselves (that needs
+# streaming replication or an operator, out of the scope of this phase).
+apiVersion: v1
+kind: Service
+metadata:
+  name: shipping-db
+  namespace: ecommerce
+  labels: { app: shipping-db }
+spec:
+  clusterIP: None # headless: governs the StatefulSet, `shipping-db` resolves to the pod IP
+  selector: { app: shipping-db }
+  ports:
+    - { name: postgres, port: 5432, targetPort: postgres }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: shipping-db
+  namespace: ecommerce
+  labels: { app: shipping-db, tier: database }
+spec:
+  serviceName: shipping-db
+  replicas: 1
+  selector:
+    matchLabels: { app: shipping-db }
+  template:
+    metadata:
+      labels: { app: shipping-db, tier: database }
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          env:
+            - name: POSTGRES_USER
+              valueFrom: { configMapKeyRef: { name: app-config, key: POSTGRES_USER } }
+            - name: POSTGRES_DB
+              valueFrom: { configMapKeyRef: { name: app-config, key: SHIPPING_DB_NAME } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: app-secrets, key: POSTGRES_PASSWORD } }
+            # sub-directory: the volume root may contain lost+found
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          readinessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""] }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 1Gi }

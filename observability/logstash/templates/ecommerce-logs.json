@@ -1,0 +1,53 @@
+{
+  "index_patterns": ["ecommerce-logs-*"],
+  "priority": 200,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "dynamic_templates": [
+        {
+          "numbers_as_double": {
+            "match_mapping_type": "long",
+            "mapping": { "type": "double" }
+          }
+        },
+        {
+          "strings_as_keyword": {
+            "match_mapping_type": "string",
+            "mapping": { "type": "keyword", "ignore_above": 2048 }
+          }
+        }
+      ],
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "timestamp": { "type": "date" },
+        "message": { "type": "text" },
+        "level": { "type": "keyword" },
+        "service": { "type": "keyword" },
+        "eventType": { "type": "keyword" },
+        "correlationId": { "type": "keyword" },
+        "orderId": { "type": "keyword" },
+        "customerId": { "type": "keyword" },
+        "userId": { "type": "keyword" },
+        "trace_id": { "type": "keyword" },
+        "span_id": { "type": "keyword" },
+        "statusCode": { "type": "integer" },
+        "durationMs": { "type": "double" },
+        "error": {
+          "properties": {
+            "name": { "type": "keyword" },
+            "message": { "type": "text" },
+            "stack": { "type": "text" },
+            "code": { "type": "keyword" },
+            "kind": { "type": "keyword" },
+            "statusCode": { "type": "integer" },
+            "targetService": { "type": "keyword" }
+          }
+        }
+      }
+    }
+  }
+}

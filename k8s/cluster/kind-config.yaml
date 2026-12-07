@@ -1,0 +1,16 @@
+# kind cluster for Phase 7 (not a Kubernetes object: this directory is not
+# applied by `kubectl apply -f k8s/`).
+#   kind create cluster --config k8s/cluster/kind-config.yaml
+#
+# The NodePorts are mapped to the host, so the gateway answers on
+# http://localhost:30080 without kubectl port-forward (traffic then reaches
+# both gateway replicas).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: ecommerce
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - { containerPort: 30080, hostPort: 30080, protocol: TCP } # api-gateway
+      - { containerPort: 30030, hostPort: 30030, protocol: TCP } # grafana (optional)
+      - { containerPort: 30090, hostPort: 30090, protocol: TCP } # prometheus (optional)

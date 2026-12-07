@@ -1,0 +1,37 @@
+# Autoscaling of the Order Service on CPU (Task 7.7).
+#
+# Requires metrics-server (`kubectl top pods -n ecommerce` must show values):
+#   minikube addons enable metrics-server
+#   kind: official manifest + --kubelet-insecure-tls (k8s/cluster/setup.sh does it)
+#   k3d: built in
+#
+# Utilization = average CPU usage of the pods / CPU request (100m), so the
+# target of 70% means ~70m per pod. desiredReplicas = ceil(current x usage / target).
+# Without a CPU request in the Deployment the HPA shows <unknown>.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: order-service-hpa
+  namespace: ecommerce
+  labels: { app: order-service }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: order-service }
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }
+  behavior:
+    scaleUp:
+      # react quickly to a load peak: up to 4 more pods every 15 s
+      stabilizationWindowSeconds: 0
+      policies:
+        - { type: Pods, value: 4, periodSeconds: 15 }
+    scaleDown:
+      # wait for 2 minutes of low load before removing pods (default: 5 min),
+      # then remove at most one pod every 30 s, to avoid flapping
+      stabilizationWindowSeconds: 120
+      policies:
+        - { type: Pods, value: 1, periodSeconds: 30 }

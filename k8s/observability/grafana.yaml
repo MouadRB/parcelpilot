@@ -1,0 +1,102 @@
+# Optional (Task 7.8): Grafana inside the cluster, with the Phase 6 dashboards
+# and the Phase 7 "5 - Kubernetes" dashboard (pods, load balancing, HPA).
+#
+# The dashboards ConfigMap is created from observability/grafana/dashboards
+# (too large to copy here) by scripts/k8s-deploy.sh, or by hand from code/:
+#   kubectl create configmap grafana-dashboards -n ecommerce \
+#     --from-file=observability/grafana/dashboards --dry-run=client -o yaml | kubectl apply -f -
+#
+# Grafana UI: http://localhost:30030 (kind/k3d clusters of k8s/cluster) or
+#   kubectl port-forward svc/grafana 3000:3000 -n ecommerce        (admin / admin)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-provisioning
+  namespace: ecommerce
+  labels: { app: grafana }
+data:
+  datasource.yml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus:9090
+        isDefault: true
+        editable: false
+        jsonData:
+          timeInterval: 10s
+  dashboards.yml: |
+    apiVersion: 1
+    providers:
+      - name: ecommerce
+        folder: E-commerce
+        type: file
+        disableDeletion: true
+        allowUiUpdates: false
+        updateIntervalSeconds: 30
+        options:
+          path: /var/lib/grafana/dashboards
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: ecommerce
+  labels: { app: grafana, tier: observability }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: grafana }
+  strategy: { type: Recreate }
+  template:
+    metadata:
+      labels: { app: grafana, tier: observability }
+    spec:
+      containers:
+        - name: grafana
+          image: grafana/grafana:11.3.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: GF_SECURITY_ADMIN_USER, value: admin }
+            - { name: GF_SECURITY_ADMIN_PASSWORD, value: admin }
+            - { name: GF_USERS_ALLOW_SIGN_UP, value: "false" }
+            - { name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /var/lib/grafana/dashboards/5-kubernetes.json }
+          ports:
+            - { name: http, containerPort: 3000 }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 384Mi }
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 10
+          volumeMounts:
+            - { name: datasources, mountPath: /etc/grafana/provisioning/datasources, readOnly: true }
+            - { name: dashboard-providers, mountPath: /etc/grafana/provisioning/dashboards, readOnly: true }
+            - { name: dashboards, mountPath: /var/lib/grafana/dashboards, readOnly: true }
+      volumes:
+        - name: datasources
+          configMap:
+            name: grafana-provisioning
+            items: [{ key: datasource.yml, path: datasource.yml }]
+        - name: dashboard-providers
+          configMap:
+            name: grafana-provisioning
+            items: [{ key: dashboards.yml, path: dashboards.yml }]
+        - name: dashboards
+          configMap:
+            name: grafana-dashboards
+            optional: true # Grafana starts without dashboards if the ConfigMap is missing
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: ecommerce
+  labels: { app: grafana }
+spec:
+  type: NodePort
+  selector: { app: grafana }
+  ports:
+    - { name: http, port: 3000, targetPort: http, nodePort: 30030 }
