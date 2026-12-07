@@ -1,8 +1,8 @@
 {
-  "name": "ecommerce-order-management",
+  "name": "parcelpilot",
   "version": "1.0.0",
   "private": true,
-  "description": "COSE TP3 - Distributed e-commerce order management system (Express + TypeScript microservices)",
+  "description": "ParcelPilot - distributed e-commerce order management system (Express + TypeScript microservices)",
   "workspaces": [
     "packages/common",
     "services/auth-service",

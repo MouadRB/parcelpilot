@@ -3,3 +3,7 @@ dist/
 *.tsbuildinfo
 coverage/
 .env
+
+# Local Claude Code knowledge base (not part of the project)
+.claude/
+CLAUDE.md
