@@ -2,7 +2,8 @@
 # End-to-end check of a ParcelPilot deployment, through the public storefront only
 # (the path a shopper takes): pods, volumes, gateway health, catalog, account, DynamoDB
 # cart, order → SHIPPED over RabbitMQ, security settings.
-#   ./scripts/k8s-smoke.sh            STOREFRONT=http://localhost:30080 by default
+#   ./scripts/k8s-smoke.sh            STOREFRONT=http://localhost:30080 by default (kind)
+#   STOREFRONT=http://<load balancer> ./scripts/k8s-smoke.sh   (EKS)
 source "$(dirname "$0")/lib.sh"
 cd "$(dirname "$0")/.."
 source scripts/k8s-lib.sh
@@ -16,7 +17,9 @@ sf() { # sf METHOD PATH [JSON] -> STATUS, BODY (cookie jar keeps the session)
 }
 
 section "Workloads in namespace $NS"
-for deploy in "${APP_SERVICES[@]}" "${EDGE_DEPLOYMENTS[@]}" dynamodb-local; do
+WORKLOADS=("${APP_SERVICES[@]}" "${EDGE_DEPLOYMENTS[@]}")
+kc get deployment dynamodb-local >/dev/null 2>&1 && WORKLOADS+=(dynamodb-local) # kind only (EKS uses Amazon DynamoDB)
+for deploy in "${WORKLOADS[@]}"; do
   desired=$(kc get deployment "$deploy" -o jsonpath='{.spec.replicas}' 2>/dev/null)
   check "$deploy: $desired/$desired Ready" "$(ready_count "$deploy")" "${desired:-?}"
 done

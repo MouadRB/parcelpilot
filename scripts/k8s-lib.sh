@@ -54,6 +54,8 @@ ready_count() { ready_pods "$1" | grep -c . || true; }
 
 # admin credentials of the deployed environment (config + generated secrets)
 ADMIN_EMAIL=$(kubectl -n "$NS" get configmap app-config -o jsonpath='{.data.ADMIN_EMAIL}' 2>/dev/null || echo admin@parcelpilot.local)
+# overlay of the current cluster: eks for the eks-* context, kind otherwise (K8S_OVERLAY overrides)
+[[ -z "${K8S_OVERLAY:-}" && "$(kubectl config current-context 2>/dev/null)" == eks-* ]] && K8S_OVERLAY=eks
 ADMIN_SECRETS_FILE="$(dirname "${BASH_SOURCE[0]}")/../k8s/overlays/${K8S_OVERLAY:-kind}/secrets.env"
 [[ -f "$ADMIN_SECRETS_FILE" ]] && ADMIN_PASSWORD=$(sed -n 's/^ADMIN_PASSWORD=//p' "$ADMIN_SECRETS_FILE")
 export ADMIN_EMAIL ADMIN_PASSWORD

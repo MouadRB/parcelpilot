@@ -10,7 +10,8 @@ data "aws_eks_addon_version" "this" {
 # ---- before the nodes: pod network and service routing
 
 # Amazon VPC CNI with prefix delegation: every ENI slot receives a /28 prefix (16 IPs) instead of
-# one IP, so a t3.medium can run 110 pods instead of 17 (Part 3 capacity study)
+# one IP, so a t3.medium can run 110 pods instead of 17 (Part 3 capacity study). Its network policy
+# agent enforces NetworkPolicies, which EKS ignores by default.
 resource "aws_eks_addon" "vpc_cni" {
   cluster_name                = aws_eks_cluster.main.name
   addon_name                  = "vpc-cni"
@@ -18,6 +19,8 @@ resource "aws_eks_addon" "vpc_cni" {
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
   configuration_values = jsonencode({
+    # enforce Kubernetes NetworkPolicies (payment-service accepts only order-service and the gateway)
+    enableNetworkPolicy = "true"
     env = {
       ENABLE_PREFIX_DELEGATION = "true"
       WARM_PREFIX_TARGET       = "1" # one spare /28 per node: fast pod start, few wasted IPs

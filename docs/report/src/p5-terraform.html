@@ -43,7 +43,9 @@
     <li><strong>Verified.</strong> <code>terraform validate</code> passes, and five <code>terraform test</code> runs check
         the plan against a mocked AWS provider (network without NAT, LabRole everywhere, 2 × t3.medium, prefix delegation and 110 pods,
         9 registries, the two tables, rejection of an invalid node count). A deliberate change (prefix delegation off) makes them fail.
-        In the Learner Lab, stages 1–5 of the pipeline then ran against the real account: S3 backend and lock working, plan of 35 resources to create.</li>
+        In the Learner Lab the full pipeline then succeeded on the first run: 35 resources created (control plane
+        11 min, node group 2 min), cluster ACTIVE on 1.35, the five add-ons ACTIVE, both nodes Ready with <strong>110 allocatable pods</strong>.
+        A second run applied one in-place change (NetworkPolicy enforcement in the VPC CNI, which EKS leaves off by default).</li>
   </ul>
 
   <h2>The Terraform pipeline</h2>
@@ -125,7 +127,7 @@
       <tr><td>EKS cluster</td><td class="mono">eks-parcelpilot</td><td>Kubernetes 1.35, LabRole, public + private endpoint, access entries, standard support only.</td></tr>
       <tr><td>Launch template</td><td class="mono">parcelpilot-workers-*</td><td>IMDSv2 with 2 hops, encrypted 20 GiB gp3 disk, kubelet <code>maxPods: 110</code>.</td></tr>
       <tr><td>Managed node group</td><td class="mono">parcelpilot-workers</td><td>2 × t3.medium (min 1, max 3), Amazon Linux 2023, LabRole, replaced one node at a time.</td></tr>
-      <tr><td>EKS add-ons ×5</td><td class="mono">vpc-cni · kube-proxy · coredns · aws-ebs-csi-driver · metrics-server</td><td>Pod network with prefix delegation, service routing, DNS, EBS volumes, metrics for the HPA; newest version for 1.35.</td></tr>
+      <tr><td>EKS add-ons ×5</td><td class="mono">vpc-cni · kube-proxy · coredns · aws-ebs-csi-driver · metrics-server</td><td>Pod network with prefix delegation and NetworkPolicy enforcement, service routing, DNS, EBS volumes, metrics for the HPA; newest version for 1.35.</td></tr>
     </tbody>
   </table>
 

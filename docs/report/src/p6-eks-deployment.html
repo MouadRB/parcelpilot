@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Part 6 — ParcelPilot on Amazon EKS</title>
+  <link rel="stylesheet" href="report.css">
+  <style>
+    .pipeline { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; margin: 8px 0 4px; }
+    .stage { border-radius: 8px; padding: 6px 5px; font-size: 7.4pt; line-height: 1.3; background: var(--bg-secondary); break-inside: avoid; }
+    .stage b { display: block; font-family: "Geist Mono", monospace; font-size: 7pt; color: var(--accent-cta); font-weight: 500; }
+    .stage.aws { background: #e8f1fd; }
+    .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 0 8px; font-size: 8pt; }
+    .flow span.node { background: var(--bg-secondary); border-radius: 999px; padding: 2px 8px; }
+    .flow span.arrow { color: var(--text-muted); }
+    table { table-layout: fixed; break-inside: auto; }
+    tr { break-inside: avoid; }
+    td.mono { word-break: break-word; }
+    .good { color: var(--status-success); font-weight: 500; }
+  </style>
+</head>
+<body>
+  <h1>Part 6 — ParcelPilot on Amazon EKS</h1>
+
+  <h2>What was done</h2>
+  <p>
+    ParcelPilot was deployed on the EKS cluster <code>eks-parcelpilot</code> built in Part 5, with the same Kubernetes manifests that were
+    rehearsed on kind (Part 2) and the <code>k8s/overlays/eks</code> overlay. The deployment pipeline <code>scripts/k8s-deploy.sh</code>
+    gained an <code>eks</code> target; the stages and their order are those of Part 2, only the cluster, image and add-on stages differ:
+  </p>
+  <div class="pipeline">
+    <div class="stage aws"><b>1 · cluster</b>kubeconfig of eks-parcelpilot</div>
+    <div class="stage aws"><b>2 · images</b>9 images pushed to ECR</div>
+    <div class="stage aws"><b>3 · metrics</b>EKS add-on (Terraform)</div>
+    <div class="stage"><b>4 · secrets</b>random <code>secrets.env</code> for eks</div>
+    <div class="stage"><b>5 · render</b>kustomize, account id filled in</div>
+    <div class="stage"><b>6 · config</b>namespace, gp3 class, Secret</div>
+    <div class="stage"><b>7 · data</b>PostgreSQL, RabbitMQ on EBS</div>
+    <div class="stage"><b>8 · backend</b>8 microservices</div>
+    <div class="stage"><b>9 · edge</b>gateway, storefront, NLB, HPA</div>
+  </div>
+  <ul>
+    <li><strong>Images in Amazon ECR.</strong> The nine images are built locally and pushed to <code>parcelpilot/&lt;service&gt;</code> after a
+        <code>docker login</code> with a 12-hour token from <code>aws ecr get-login-password</code>: no registry password is stored.</li>
+    <li><strong>Account id outside Git.</strong> The EKS overlay names the images <code>ACCOUNT_ID.dkr.ecr…</code>; the pipeline renders the
+        manifests once and replaces <code>ACCOUNT_ID</code> with the account of the session, then applies each tier from that rendering.</li>
+    <li><strong>AWS services replace the local stand-ins.</strong> Carts go to the Amazon DynamoDB table <code>parcelpilot-carts</code> with the
+        node's LabRole credentials (no key, no endpoint setting); volumes are encrypted gp3 EBS disks from the EBS CSI driver; the storefront
+        Service becomes an internet-facing Network Load Balancer; metrics-server is the EKS add-on.</li>
+    <li><strong>NetworkPolicy enforcement.</strong> EKS ignores NetworkPolicies unless the VPC CNI runs its policy agent; it was enabled in
+        Terraform (one in-place update of the add-on), so the payment-service rule of Part 2 is really applied.</li>
+    <li>The smoke test detects whether DynamoDB Local exists, and the scripts read the admin password of the cluster in use
+        (<code>overlays/eks/secrets.env</code> for an <code>eks-*</code> context).</li>
+  </ul>
+  <p><strong>Public path on AWS:</strong></p>
+  <div class="flow">
+    <span class="node">browser</span><span class="arrow">→</span>
+    <span class="node">Network Load Balancer (2 AZs)</span><span class="arrow">→</span>
+    <span class="node">storefront ×2</span><span class="arrow">→</span>
+    <span class="node">api-gateway ×2 (ClusterIP)</span><span class="arrow">→</span>
+    <span class="node">8 services</span><span class="arrow">→</span>
+    <span class="node">PostgreSQL / RabbitMQ (EBS gp3) · DynamoDB</span>
+  </div>
+
+  <h2>Results</h2>
+  <table>
+    <thead><tr><th style="width:34%">Check</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Deployment</td><td class="good">15 pods Running on the first run, spread over both nodes and both availability zones; every rollout complete.</td></tr>
+      <tr><td>Smoke test through the load balancer</td><td class="good">28/28: workloads, volumes, security settings, gateway health, catalog, sign-up, DynamoDB cart, order paid and SHIPPED over RabbitMQ, sign-out.</td></tr>
+      <tr><td>Amazon DynamoDB</td><td>The cart written by the smoke test is in <code>parcelpilot-carts</code> (key = customer id, lines, <code>updatedAt</code>).</td></tr>
+      <tr><td>EBS volumes</td><td>PostgreSQL 5 GiB and RabbitMQ 1 GiB: gp3, encrypted, Bound, in us-east-1b and us-east-1a.</td></tr>
+      <tr><td>NetworkPolicy</td><td>order-service → payment-service allowed; inventory-service → payment-service blocked.</td></tr>
+      <tr><td>Autoscaling</td><td>The storefront HPA reads CPU from metrics-server (35 % of a 70 % target, 2 replicas).</td></tr>
+      <tr><td>Node usage at rest</td><td>CPU 7–11 %, memory 35–39 % per t3.medium node.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Objects and tools</h2>
+  <table>
+    <thead><tr><th style="width:34%">Item</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">scripts/k8s-deploy.sh eks</td><td>The deployment pipeline on EKS: kubeconfig, build and push to ECR, render with the account id, tiers config → data → backend → edge, load balancer address.</td></tr>
+      <tr><td>ECR images <code>parcelpilot/*:1.0</code></td><td>8 services and the storefront, scanned on push.</td></tr>
+      <tr><td class="mono">k8s/overlays/eks/secrets.env</td><td>Generated secrets of the EKS environment (git-ignored).</td></tr>
+      <tr><td>Service <code>storefront</code> (LoadBalancer)</td><td>Internet-facing Network Load Balancer, the only public entry point.</td></tr>
+      <tr><td>StorageClass <code>gp3</code> + 2 PVCs</td><td>Default class, encrypted EBS gp3, volumes deleted with their claims.</td></tr>
+      <tr><td>vpc-cni <code>enableNetworkPolicy</code></td><td>Terraform setting that makes EKS enforce NetworkPolicies.</td></tr>
+      <tr><td class="mono">STOREFRONT=http://&lt;nlb&gt; scripts/k8s-smoke.sh</td><td>The Part 2 smoke test, run against the load balancer.</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>

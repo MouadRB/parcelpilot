@@ -65,6 +65,10 @@ run "two_t3_medium_nodes_with_110_pods" {
     error_message = "VPC CNI prefix delegation must be enabled"
   }
   assert {
+    condition     = jsondecode(aws_eks_addon.vpc_cni.configuration_values).enableNetworkPolicy == "true"
+    error_message = "NetworkPolicies must be enforced"
+  }
+  assert {
     condition     = strcontains(base64decode(aws_launch_template.workers.user_data), "maxPods: 110")
     error_message = "kubelet must accept 110 pods"
   }
