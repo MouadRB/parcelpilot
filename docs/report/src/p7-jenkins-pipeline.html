@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Part 7 — CI/CD with Jenkins</title>
+  <link rel="stylesheet" href="report.css">
+  <style>
+    table { table-layout: fixed; break-inside: auto; }
+    tr { break-inside: avoid; }
+    td.mono { word-break: break-word; }
+    .good { color: var(--status-success); font-weight: 500; }
+    .bad { color: var(--status-error, #c0392b); font-weight: 500; }
+    figure { margin: 8px 0 10px; break-inside: avoid; }
+    figure img { width: 100%; border-radius: 6px; border: 1px solid var(--border-subtle); }
+    figcaption { font-size: 8pt; color: var(--text-secondary); margin-top: 3px; }
+    pre.log { font-family: "Geist Mono", monospace; font-size: 7.4pt; background: var(--bg-secondary); border-radius: 6px; padding: 6px 8px; margin: 6px 0; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Part 7 — CI/CD with Jenkins</h1>
+
+  <h2>What was done</h2>
+  <p>
+    A Jenkins server was added to the Terraform configuration (<code>terraform/jenkins.tf</code>, created only when
+    <code>jenkins_enabled = true</code>): an Amazon Linux 2023 <strong>t3.medium</strong> with an Elastic IP, the lab's
+    <code>LabInstanceProfile</code>, IMDSv2 required and an encrypted 30 GiB gp3 disk. Its user data installs Jenkins 2.580.2 LTS, Docker,
+    Node 22, Trivy 0.76.2 and kubectl 1.35 with pinned plugin versions, and configures everything as code (<strong>JCasC</strong>): a local
+    admin account with a random password, no anonymous access, the inbound agent port closed, the GitHub webhook secret as a credential and
+    the <code>parcelpilot</code> pipeline job (Job DSL) triggered by GitHub pushes. The admin password, the webhook secret and the deploy
+    kubeconfig are stored in SSM Parameter Store (SecureString), never in Git or in the logs.
+  </p>
+  <ul>
+    <li><strong>Network.</strong> Port 8080 is open only to the operator's IP and to GitHub's webhook ranges (read from
+        <code>api.github.com/meta</code>); no SSH. Jenkins reaches the EKS API through its private endpoint, allowed from the Jenkins
+        security group only.</li>
+    <li><strong>Least-privilege deploys.</strong> The lab role cannot be mapped into the cluster as a restricted identity, so the pipeline
+        uses a Kubernetes ServiceAccount <code>jenkins-deployer</code> (<code>k8s/ci/jenkins-deployer.yaml</code>) that can only read and
+        patch Deployments in <code>retail</code> and cannot read Secrets. <code>scripts/jenkins.sh deployer</code> stores its token
+        kubeconfig in SSM.</li>
+    <li><strong>Pipeline</strong> (<code>Jenkinsfile</code>): <em>Checkout</em> → <em>Test</em> (unit tests, JUnit report) →
+        <em>Build images</em> → <em>Trivy scan</em> (HIGH/CRITICAL report archived per image) → <em>Push to ECR</em> →
+        <em>Deploy to EKS</em>. Only the services changed since the last successful build are rebuilt
+        (<code>scripts/ci/changed-services.sh</code>); images are tagged <code>&lt;build&gt;-&lt;commit&gt;</code>. The deploy sets the new
+        image, records the build URL as the change cause, waits for the rollout, rolls back automatically on failure, then smoke-tests
+        <code>/healthz</code> and the catalog API through the load balancer.</li>
+    <li><strong>Webhook.</strong> A GitHub webhook (push events, HMAC secret) calls <code>/github-webhook/</code>; it was deleted at the
+        end of the session.</li>
+  </ul>
+
+  <h2>Builds</h2>
+  <table>
+    <thead><tr><th style="width:12%">Build</th><th style="width:13%">Result</th><th style="width:30%">Images</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td>#1 (push)</td><td class="bad">FAILURE</td><td>all 9, tag <code>1-c31b4c1</code></td><td>Tests, build, Trivy and push passed; deploy timed out reaching the EKS API (no rule from Jenkins to the cluster's private endpoint). Nothing was changed in the cluster.</td></tr>
+      <tr><td>#2 (push)</td><td class="good">SUCCESS</td><td>all 9, tag <code>2-53fccae</code></td><td>Fix pushed (security group rule 443 from Jenkins). 10 min 39 s; 9 rollouts, smoke tests 200.</td></tr>
+      <tr><td>#3 (push)</td><td class="good">SUCCESS</td><td>storefront only, <code>3-b831215</code></td><td>Commit touching only <code>ui/</code>: 2 min 35 s; other services stayed on <code>2-53fccae</code>; <code>/healthz</code> returned <code>"version":"3-b831215"</code>.</td></tr>
+      <tr><td>#4 (push)</td><td class="good">SUCCESS</td><td>none</td><td>Commit touching only a script: 4 s, every stage after Checkout skipped.</td></tr>
+    </tbody>
+  </table>
+  <p>
+    Trivy: the services image had 0 CRITICAL and 1 HIGH (<code>@opentelemetry/propagator-jaeger</code>), the storefront 0 and 0, after npm,
+    npx, corepack and yarn were removed from the runtime images (before: 1 CRITICAL, 36 HIGH). Stage durations of build #3:
+  </p>
+  <pre class="log">Test 80 s · Build images 44 s · Trivy scan 8 s · Push to ECR 6 s · Deploy to EKS 10 s
+deployment "storefront" successfully rolled out
+    smoke …elb.us-east-1.amazonaws.com/healthz -&gt; 200
+    smoke …elb.us-east-1.amazonaws.com/api/catalog/products -&gt; 200
+Finished: SUCCESS</pre>
+
+  <figure>
+    <img src="img/p7-jenkins-build3.png" alt="Jenkins build 3 page">
+    <figcaption>Build #3: started by the GitHub push, only the storefront rebuilt, tests without failures, Trivy reports archived.</figcaption>
+  </figure>
+
+  <h2>Objects and tools</h2>
+  <table>
+    <thead><tr><th style="width:36%">Item</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>EC2 <code>parcelpilot-jenkins</code> + Elastic IP</td><td>t3.medium, AL2023, IMDSv2, encrypted gp3 30 GiB, LabInstanceProfile.</td></tr>
+      <tr><td>Security group <code>parcelpilot-jenkins</code></td><td>8080 from the operator IP and GitHub hook ranges only; no SSH.</td></tr>
+      <tr><td>Security group rule (EKS)</td><td>443 from Jenkins to the cluster security group (private API endpoint).</td></tr>
+      <tr><td>SSM parameters <code>/parcelpilot/jenkins/*</code></td><td>Admin password, webhook secret, deployer kubeconfig (SecureString).</td></tr>
+      <tr><td class="mono">terraform/jenkins-user-data.sh.tftpl, jenkins-casc.yaml.tftpl</td><td>Installation with pinned versions; Jenkins configuration as code; tracing off while secrets are handled.</td></tr>
+      <tr><td class="mono">Jenkinsfile</td><td>Test, build, Trivy, push, deploy; parameters <code>SERVICES</code> and <code>DEPLOY</code>.</td></tr>
+      <tr><td class="mono">scripts/ci/*.sh</td><td><code>changed-services.sh</code>, <code>images.sh</code> (build/scan/push), <code>deploy.sh</code> (rollout, undo, smoke test).</td></tr>
+      <tr><td>ServiceAccount <code>jenkins-deployer</code></td><td>Role limited to Deployments in <code>retail</code>; no access to Secrets.</td></tr>
+      <tr><td>GitHub webhook</td><td>Push events to <code>/github-webhook/</code> with an HMAC secret; removed after the session.</td></tr>
+      <tr><td class="mono">scripts/jenkins.sh</td><td><code>status</code>, <code>password</code>, <code>deployer</code>, <code>setup</code>, <code>webhook</code>, <code>logs</code>, <code>forget</code>.</td></tr>
+      <tr><td>Terraform tests</td><td>Jenkins off by default, server settings, no secret tracing, EKS rule from Jenkins only.</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>

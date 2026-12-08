@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Part 10 — Autoscaling, zero-downtime rollout, security and cleanup</title>
+  <link rel="stylesheet" href="report.css">
+  <style>
+    table { table-layout: fixed; break-inside: auto; }
+    tr { break-inside: avoid; }
+    td.mono { word-break: break-word; }
+    .good { color: var(--status-success); font-weight: 500; }
+    pre.log { font-family: "Geist Mono", monospace; font-size: 7.4pt; background: var(--bg-secondary); border-radius: 6px; padding: 6px 8px; margin: 6px 0; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Part 10 — Autoscaling, zero-downtime rollout, security and cleanup</h1>
+
+  <h2>What was done</h2>
+  <p>
+    Four scripted checks were run on the EKS cluster: a load test of the storefront autoscaler, an update and rollback under traffic,
+    a security checklist of the repository, the cluster and the AWS account, and a cleanup that proves nothing billable is left.
+    A blameless post-mortem was written for the one incident of the project (the Terraform state bucket, Part 5).
+  </p>
+
+  <h2>HPA load test</h2>
+  <p>
+    The storefront HPA (2 to 5 replicas, target 70 % of the CPU request) was loaded with <strong>k6</strong>
+    (<code>k8s/loadtest/storefront.js</code>: 60 virtual users on the home page, the catalog API and <code>/healthz</code>, 4 minutes held)
+    by <code>scripts/hpa-test.sh</code>, which records the HPA every ~14 s and checks the result. <strong>Result: PASS.</strong>
+  </p>
+  <pre class="log">  0 s  2 replicas, CPU 4 %          load starts
+ 42 s  CPU 111 % → HPA decides 4    70 s  CPU 190 % → 5 (maximum), peak CPU 229 % of the request
+337 s  load ends                   450 s → 4    490 s → 3    517 s → 2  (120 s stabilization, then 1 pod per 30 s)
+requests 6140 (18/s), failed 0.00 %, home page server time p95 395 ms</pre>
+  <p>
+    A first run failed the latency threshold (home page p95 5.1 s) although the server answered in 341 ms at p95 and the nodes stayed
+    below 47 % CPU: the time was spent downloading the pages over the home connection of the test machine (~10 Mbit/s). The threshold was
+    moved to the server time (time to first byte); the script reports both, with the client download rate.
+  </p>
+
+  <h2>Zero-downtime rollout and rollback</h2>
+  <p>
+    <code>scripts/rollout-test.sh</code> builds a storefront image with a new version, pushes it to ECR, runs <code>kubectl set image</code>
+    while 4 clients call the storefront continuously, then <code>kubectl rollout undo</code>. The Deployment uses <code>maxUnavailable: 0</code>,
+    a readiness probe and a 5-second <code>preStop</code> pause so that the load balancer stops sending traffic before a pod stops.
+    <strong>Result: PASS</strong> — 276 requests, <strong>0 failed</strong>; the new version answered from 16.4 s to 45.2 s, the rollback
+    restored version 1.0. Each Jenkins deploy (Part 7) goes through the same rollout and records its build in the rollout history.
+  </p>
+
+  <h2>Security checklist</h2>
+  <p>
+    <code>scripts/security-check.sh</code> reports PASS / WARN / FAIL and fails closed when a check cannot run.
+    <strong>Result: 16 PASS, 2 WARN, 0 FAIL.</strong> Checked: no keys, state or credential files in Git; secrets generated at deploy time;
+    fixed image tags; only the storefront exposed; Grafana and Prometheus internal; memory limits; payment-service NetworkPolicy; CI identity
+    cannot read Secrets; internet-open rules limited to the load balancer; no SSH; IMDSv2 on every instance; encrypted volumes; private,
+    encrypted, HTTPS-only buckets; ECR scan on push; temporary credentials only. The two warnings are accepted: three third-party images
+    (nginx gateway, PostgreSQL, RabbitMQ) start as root, and the EKS API endpoint is public but authenticated by IAM.
+  </p>
+
+  <h2>Cleanup and post-mortem</h2>
+  <p>
+    <code>scripts/cleanup.sh</code> runs <code>infra.sh down</code> (Kubernetes namespaces first, so the load balancer and volumes are
+    released, then <code>terraform destroy</code>) and <code>scripts/aws-leftovers.sh</code>, which lists every billable resource type
+    (EKS, EC2, EBS, load balancers, Elastic IPs, NAT gateways, VPCs, ECR, DynamoDB, Lambda, SSM, SNS, log groups, alarms) and ends with
+    <strong>ALL CLEAR</strong> only if each check succeeded and found nothing. Kept on purpose: the Terraform state bucket and its lock
+    table, the incident archive bucket and the budget. <strong>Result at the end of the session:</strong> 56 resources destroyed, the three
+    Jenkins SSM parameters deleted, all 15 checks "none", <strong>ALL CLEAR</strong> (budget: 0.0 of 10 USD spent this month).
+    The post-mortem <code>docs/postmortem/2026-12-08-terraform-state-bucket.md</code> covers the bucket creation blocked by the lab's
+    Object Lock deny: timeline, root cause, impact (66 s of an unconfigured, empty bucket) and the actions taken.
+  </p>
+
+  <h2>Objects and tools</h2>
+  <table>
+    <thead><tr><th style="width:36%">Item</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>HPA <code>storefront</code></td><td>2–5 replicas, 70 % CPU; scale-down stabilization 120 s.</td></tr>
+      <tr><td>k6 1.8.3 + <code>k8s/loadtest/storefront.js</code></td><td>Load profile and thresholds (errors &lt; 1 %, server time p95 &lt; 2 s).</td></tr>
+      <tr><td class="mono">scripts/hpa-test.sh</td><td>Load test with HPA timeline, k6 summary and HPA events as evidence.</td></tr>
+      <tr><td class="mono">scripts/rollout-test.sh</td><td>Update and rollback under traffic; per-version answer summary.</td></tr>
+      <tr><td>Deployment settings</td><td><code>maxUnavailable: 0</code>, readiness probe, <code>preStop</code> 5 s; <code>/healthz</code> returns version and pod.</td></tr>
+      <tr><td class="mono">scripts/security-check.sh</td><td>18 checks on the repository, the cluster and the AWS account.</td></tr>
+      <tr><td class="mono">scripts/cleanup.sh, aws-leftovers.sh</td><td>Destroy everything, then prove nothing billable is left.</td></tr>
+      <tr><td class="mono">scripts/up.sh</td><td>Rebuilds the whole platform for a lab session (infrastructure, application, monitoring, Jenkins).</td></tr>
+      <tr><td>Post-mortem</td><td>Blameless report of the state bucket incident (Part 5).</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>

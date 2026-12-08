@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Part 9 — Serverless incident recording</title>
+  <link rel="stylesheet" href="report.css">
+  <style>
+    table { table-layout: fixed; break-inside: auto; }
+    tr { break-inside: avoid; }
+    td.mono { word-break: break-word; }
+    .good { color: var(--status-success); font-weight: 500; }
+    pre.log { font-family: "Geist Mono", monospace; font-size: 7.4pt; background: var(--bg-secondary); border-radius: 6px; padding: 6px 8px; margin: 6px 0; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Part 9 — Serverless incident recording</h1>
+
+  <h2>What was done</h2>
+  <p>
+    An event-driven chain, defined in <code>terraform/serverless.tf</code>, turns a CloudWatch alarm into a stored incident:
+  </p>
+  <pre class="log">EKS nodes CPU ─► CloudWatch alarm ─► SNS topic ─► Lambda ─► DynamoDB (incident record) + S3 (full JSON archive)</pre>
+  <ul>
+    <li><strong>Alarm</strong> <code>parcelpilot-node-cpu-high</code>: average <code>CPUUtilization</code> of the node Auto Scaling group
+        above 75 % for 3 periods of 60 s. Detailed (1-minute) EC2 monitoring was turned on in the node launch template so the alarm reacts
+        in about three minutes. Both ALARM and OK transitions are sent to SNS.</li>
+    <li><strong>SNS topic</strong> <code>parcelpilot-alarms</code>, subscribed by the Lambda function (with the matching invoke permission).</li>
+    <li><strong>Lambda</strong> <code>parcelpilot-incident-recorder</code> (Python 3.13, arm64, 128 MB, <code>LabRole</code>, code in
+        <code>lambda/incident_recorder/handler.py</code>, logs kept 7 days, 2 retries). Each transition into ALARM becomes one incident;
+        OK and INSUFFICIENT_DATA are only logged. The incident id is derived from the alarm and its state-change time
+        (<code>INC-&lt;time&gt;-&lt;hash&gt;</code>), and both writes are conditional (S3 <code>If-None-Match: *</code>, DynamoDB
+        <code>attribute_not_exists</code>), so a retried or duplicated SNS delivery never creates a second incident.</li>
+    <li><strong>Storage.</strong> DynamoDB table <code>parcelpilot-incidents</code>; S3 bucket <code>parcelpilot-incidents-&lt;account&gt;</code>
+        (created by <code>scripts/bootstrap-state.sh</code>: encrypted, public access blocked, HTTPS only, objects expire after 365 days),
+        kept across lab sessions as the incident history.</li>
+    <li><strong>Tests.</strong> 8 unit tests with fake AWS clients (<code>lambda/tests</code>), an optional moto test of the conditional
+        writes, and a Terraform test that checks the alarm → SNS → Lambda wiring.</li>
+  </ul>
+
+  <h2>Test on the live cluster</h2>
+  <p>
+    <strong>Forced alarm</strong> (<code>./scripts/incidents.sh force</code>, sets the alarm state directly): incident
+    <code>INC-20261208T193735Z-dcb32595</code> written to DynamoDB and S3 (2562 bytes). <strong>Real alarm</strong>
+    (<code>./scripts/incidents.sh stress</code>, a Job that loads the CPU of both nodes): the 1-minute averages went 14 % → 70 % → 99 %,
+    the alarm fired after about 4.5 minutes and the Lambda recorded the second incident. Times in UTC:
+  </p>
+  <pre class="log">19:40  CPU load started on 2 nodes        node CPU 14% 14% 14%
+19:43  99.9 % on 3 consecutive minutes
+19:44:47  alarm OK → ALARM   ─►  INC-20261208T194447Z-02989c8e  (DynamoDB + S3, 2952 bytes)
+19:47:47  alarm ALARM → OK  (load stopped)  ─►  Lambda logs "state-change", no incident</pre>
+  <pre class="log">{"event": "incident-recorded", "id": "INC-20261208T193735Z-dcb32595", "alarm": "parcelpilot-node-cpu-high",
+ "reason": "Forced test of the incident chain (scripts/incidents.sh force)", "s3": "s3://parcelpilot-incidents-…/incidents/2026/12/08/…"}
+{"event": "state-change", "alarm": "parcelpilot-node-cpu-high", "state": "OK", "previous": "ALARM", …}</pre>
+
+  <h2>Objects and tools</h2>
+  <table>
+    <thead><tr><th style="width:36%">Item</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>CloudWatch alarm <code>parcelpilot-node-cpu-high</code></td><td>Node group CPU &gt; 75 % for 3 × 60 s; ALARM and OK actions to SNS.</td></tr>
+      <tr><td>SNS topic <code>parcelpilot-alarms</code></td><td>Fan-out point; Lambda subscription.</td></tr>
+      <tr><td>Lambda <code>parcelpilot-incident-recorder</code></td><td>Python 3.13 arm64; idempotent writes; 2 retries; 7-day log group.</td></tr>
+      <tr><td>DynamoDB <code>parcelpilot-incidents</code></td><td>One item per incident (id, alarm, state, reason, time, S3 key).</td></tr>
+      <tr><td>S3 <code>parcelpilot-incidents-&lt;account&gt;</code></td><td>Full alarm message per incident; encrypted, private, 365-day expiry.</td></tr>
+      <tr><td>Launch template (node group)</td><td>Detailed monitoring enabled (1-minute metrics).</td></tr>
+      <tr><td class="mono">k8s/tests/cpu-stress.yaml</td><td>Job in namespace <code>load-test</code>: 2 pods on different nodes, ends after 12 minutes.</td></tr>
+      <tr><td class="mono">scripts/incidents.sh</td><td><code>force</code>, <code>stress</code>, <code>stress-stop</code>, <code>show</code>, <code>report</code>, <code>history</code>, <code>logs</code>.</td></tr>
+      <tr><td class="mono">lambda/tests</td><td>Unit tests (fakes) and moto test of the conditional writes.</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>
