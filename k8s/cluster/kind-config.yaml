@@ -1,16 +1,13 @@
-# kind cluster for Phase 7 (not a Kubernetes object: this directory is not
-# applied by `kubectl apply -f k8s/`).
+# Local rehearsal cluster for ParcelPilot (P2): 1 control plane + 2 workers, mirroring the
+# 2 worker nodes of the EKS node group. Not a Kubernetes object (not part of the overlays).
 #   kind create cluster --config k8s/cluster/kind-config.yaml
-#
-# The NodePorts are mapped to the host, so the gateway answers on
-# http://localhost:30080 without kubectl port-forward (traffic then reaches
-# both gateway replicas).
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
-name: ecommerce
+name: parcelpilot
 nodes:
   - role: control-plane
     extraPortMappings:
-      - { containerPort: 30080, hostPort: 30080, protocol: TCP } # api-gateway
-      - { containerPort: 30030, hostPort: 30030, protocol: TCP } # grafana (optional)
-      - { containerPort: 30090, hostPort: 30090, protocol: TCP } # prometheus (optional)
+      # storefront NodePort -> http://localhost:30080
+      - { containerPort: 30080, hostPort: 30080, protocol: TCP }
+  - role: worker
+  - role: worker

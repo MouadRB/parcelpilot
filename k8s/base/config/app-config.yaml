@@ -1,0 +1,55 @@
+# Non-sensitive configuration shared by the microservices (envFrom). Secrets come from the
+# `app-secrets` Secret generated per environment by the overlays (never committed).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  labels: { tier: config }
+data:
+  NODE_ENV: production
+  LOG_LEVEL: info
+  # hybrid = REST for customer/inventory/payment, RabbitMQ events for shipping/notification
+  COMMUNICATION_MODE: hybrid
+
+  # --- data tier: ONE PostgreSQL server, one database per service (see data/postgres.yaml)
+  POSTGRES_HOST: postgres
+  POSTGRES_USER: parcelpilot
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USER: parcelpilot
+
+  # --- service-to-service calls: fully qualified names are required because the shared
+  # HTTP client resolves with c-ares (no resolv.conf search domains), see packages/common/src/dns.ts
+  CUSTOMER_SERVICE_URL: http://customer-service.retail.svc.cluster.local:3001
+  INVENTORY_SERVICE_URL: http://inventory-service.retail.svc.cluster.local:3002
+  ORDER_SERVICE_URL: http://order-service.retail.svc.cluster.local:3003
+  PAYMENT_SERVICE_URL: http://payment-service.retail.svc.cluster.local:3004
+  SHIPPING_SERVICE_URL: http://shipping-service.retail.svc.cluster.local:3005
+  NOTIFICATION_SERVICE_URL: http://notification-service.retail.svc.cluster.local:3006
+
+  # --- cart-service: Amazon DynamoDB (credentials from the node's LabRole on EKS)
+  CARTS_TABLE: parcelpilot-carts
+  AWS_REGION: us-east-1
+
+  # --- storefront (Next.js) -> internal API gateway
+  GATEWAY_URL: http://api-gateway.retail.svc.cluster.local
+
+  # --- authentication
+  ACCESS_TOKEN_TTL_SECONDS: "900"
+  REFRESH_TOKEN_TTL_SECONDS: "604800"
+  ADMIN_EMAIL: admin@parcelpilot.local
+  STAFF_EMAIL: staff@parcelpilot.local
+  ONCALL_EMAIL: oncall@parcelpilot.local
+
+  # --- resilience: express-rate-limit counters are in memory per pod, so they are disabled
+  # in the cluster (the gateway's NGINX limits still apply)
+  RATE_LIMIT_ENABLED: "false"
+  PAYMENT_FAILURE_RATE: "0"
+  PAYMENT_DELAY_MS: "0"
+  CUSTOMER_CACHE_TTL_SECONDS: "3600"
+
+  # --- observability: logs on stdout (kubectl logs), metrics scraped by Prometheus (P8);
+  # ELK and Jaeger are not deployed in the cluster
+  LOGSTASH_ENABLED: "false"
+  TRACING_ENABLED: "false"
+  OTEL_METRICS_EXPORTER: none
+  OTEL_LOGS_EXPORTER: none

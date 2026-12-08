@@ -1,0 +1,25 @@
+# ParcelPilot on Kubernetes — environment-independent base.
+# Build: kubectl kustomize k8s/overlays/<kind|eks>   (never applied directly: the overlays add
+# the app-secrets Secret, the image registry/tags and how the storefront is exposed)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: retail
+labels:
+  - pairs: { app.kubernetes.io/part-of: parcelpilot }
+    includeSelectors: false
+resources:
+  - namespace.yaml
+  - config/app-config.yaml
+  - data/postgres.yaml
+  - data/rabbitmq.yaml
+  - services/auth-service.yaml
+  - services/customer-service.yaml
+  - services/inventory-service.yaml
+  - services/order-service.yaml
+  - services/payment-service.yaml
+  - services/shipping-service.yaml
+  - services/notification-service.yaml
+  - services/cart-service.yaml
+  - edge/api-gateway.yaml
+  - edge/storefront.yaml
+  - policies/payment-networkpolicy.yaml

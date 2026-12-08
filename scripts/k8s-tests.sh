@@ -7,7 +7,7 @@
 #   T0  smoke test: every pod Ready, full order flow through the gateway (incl. RabbitMQ)
 #   T1  self-healing: an Order pod is deleted while requests are being sent
 #   T2  load balancing: 30 requests, X-Pod-Name distribution
-#   T3  readiness: the Customer database is stopped (pods not ready, not restarted)
+#   T3  readiness: PostgreSQL is stopped (7 services not ready, not restarted, recover alone)
 #   T4  autoscaling: k6 load test, the HPA scales the Order Service up and down (~6 min)
 #   T5  rolling update to order-service:1.1 under light load, then rollout undo
 #   T6  NetworkPolicy (bonus): customer -> payment blocked, order -> payment allowed
@@ -27,10 +27,10 @@ T4_HOLD=${T4_HOLD:-2m}
 T4_TARGET=${T4_TARGET:-80}
 K6_IMAGE=${K6_IMAGE:-grafana/k6:0.54.0}
 WORK=$(mktemp -d)
-CUSTOMER_DB_STOPPED=false
+DB_STOPPED=false
 
 cleanup() {
-  [[ "$CUSTOMER_DB_STOPPED" == true ]] && kc scale statefulset customer-db --replicas=1 >/dev/null 2>&1
+  [[ "$DB_STOPPED" == true ]] && kc scale statefulset postgres --replicas=1 >/dev/null 2>&1
   jobs -p | xargs -r kill 2>/dev/null
   rm -rf "$WORK"
 }
@@ -76,16 +76,16 @@ info "gateway: $GATEWAY, cluster tool: $(detect_tool), context: $(kubectl config
 # ======================================================================= T0
 if want T0; then
   section "T0 - Deployment and full flow through the gateway"
-  for app in "${APP_SERVICES[@]}" api-gateway; do
+  for app in "${APP_SERVICES[@]}" "${EDGE_DEPLOYMENTS[@]}"; do
     desired=$(kc get deployment "$app" -o jsonpath='{.spec.replicas}')
     check "$app: $desired/$desired pods Ready" "$(ready_count "$app")" "$desired"
   done
-  for sts in rabbitmq auth-db customer-db inventory-db order-db payment-db shipping-db notification-db; do
+  for sts in postgres rabbitmq; do
     check "$sts (StatefulSet): 1/1 Ready" "$(kc get statefulset "$sts" -o jsonpath='{.status.readyReplicas}')" "1"
   done
 
   api GET /health
-  check "GET /health aggregates the readiness of the 7 services" "$STATUS:$(jq -r .status <<<"$BODY"):$(jq -r .summary.up <<<"$BODY")" "200:UP:7"
+  check "GET /health aggregates the readiness of the 8 services" "$STATUS:$(jq -r .status <<<"$BODY"):$(jq -r .summary.up <<<"$BODY")" "200:UP:8"
 
   read -r CUSTOMER _ _ < <(register_customer)
   pass "POST /auth/register (auth-service -> customer-service) and JWT login"
@@ -139,36 +139,35 @@ fi
 
 # ======================================================================= T3
 if want T3; then
-  section "T3 - Readiness: the Customer database is stopped"
-  restarts() { kc get pods -l app=customer-service -o json | jq '[.items[].status.containerStatuses[]?.restartCount] | add // 0'; }
-  ready_endpoints() {
-    kc get endpointslices -l kubernetes.io/service-name=customer-service -o json |
-      jq '[.items[].endpoints[]? | select(.conditions.ready == true)] | length'
-  }
-  N=$(ready_count customer-service)
+  section "T3 - Readiness: PostgreSQL (shared by 7 services) is stopped"
+  DB_SERVICES=(auth-service customer-service inventory-service order-service payment-service shipping-service notification-service)
+  restarts() { kc get pods -l tier=backend -o json | jq '[.items[].status.containerStatuses[]?.restartCount] | add // 0'; }
+  ready_db_pods() { local n=0; for app in "${DB_SERVICES[@]}"; do n=$((n + $(ready_count "$app"))); done; echo "$n"; }
+  N=$(ready_db_pods)
   R0=$(restarts)
-  info "$N Ready customer pods, $(ready_endpoints) ready endpoints, $R0 restarts"
-  kc scale statefulset customer-db --replicas=0 >/dev/null
-  CUSTOMER_DB_STOPPED=true
-  info "kubectl scale statefulset customer-db --replicas=0"
-  t3_not_ready() { [[ "$(ready_count customer-service)" == 0 ]]; }
-  wait_for "the customer pods become NOT ready (/ready answers 503)" 60 t3_not_ready
-  check "they are removed from the customer-service EndpointSlice (0 ready endpoint)" "$(ready_endpoints)" "0"
+  info "$N Ready pods in the 7 database-backed services, $R0 restarts in the backend tier"
+  kc scale statefulset postgres --replicas=0 >/dev/null
+  DB_STOPPED=true
+  info "kubectl scale statefulset postgres --replicas=0"
+  t3_not_ready() { [[ "$(ready_db_pods)" == 0 ]]; }
+  wait_for "every database-backed pod becomes NOT ready (/ready answers 503)" 90 t3_not_ready
+  check "  ... and leaves its Service endpoints (customer-service: 0 ready endpoint)" \
+    "$(kc get endpointslices -l kubernetes.io/service-name=customer-service -o json | jq '[.items[].endpoints[]? | select(.conditions.ready == true)] | length')" "0"
+  check "cart-service (DynamoDB, not PostgreSQL) stays Ready" "$(ready_count cart-service)" "$(kc get deployment cart-service -o jsonpath='{.spec.replicas}')"
+  check "the storefront keeps serving pages (GET / on the storefront pods)" \
+    "$(kc exec deploy/storefront -- node -e "fetch('http://127.0.0.1:3000/').then(r=>console.log(r.status))")" "200"
   api GET /api/customers "$ADMIN"
-  check "the gateway answers 503 SERVICE_UNAVAILABLE for /api/customers" "$STATUS:$(jq -r .error.code <<<"$BODY")" "503:SERVICE_UNAVAILABLE"
-  api GET /api/products "$ADMIN"
-  check "the other services keep working (GET /api/products -> 200)" "$STATUS" "200"
+  check "the API rejects calls with a 5xx instead of hanging (no healthy upstream)" "$(( STATUS >= 500 ))" "1"
   info "waiting 40 s: a liveness probe checking the database would restart the pods by now"
   sleep 40
-  kc get pods -l app=customer-service | sed 's/^/     /'
-  check "the customer pods were NOT restarted (liveness /health ignores the database)" "$(restarts)" "$R0"
-  kc scale statefulset customer-db --replicas=1 >/dev/null
-  CUSTOMER_DB_STOPPED=false
-  info "kubectl scale statefulset customer-db --replicas=1"
-  t3_ready_again() { [[ "$(ready_count customer-service)" == "$N" ]]; }
-  wait_for "the customer pods are Ready again once the database is back" 180 t3_ready_again
-  api GET /api/customers "$ADMIN"
-  check "GET /api/customers -> 200 again" "$STATUS" "200"
+  check "no pod was restarted (liveness /health ignores the database)" "$(restarts)" "$R0"
+  kc scale statefulset postgres --replicas=1 >/dev/null
+  DB_STOPPED=false
+  info "kubectl scale statefulset postgres --replicas=1"
+  t3_ready_again() { [[ "$(ready_db_pods)" == "$N" ]]; }
+  wait_for "every database-backed pod is Ready again once PostgreSQL is back" 240 t3_ready_again
+  t3_api_ok() { api GET /api/customers "$ADMIN"; [[ "$STATUS" == 200 ]]; }
+  wait_for "GET /api/customers -> 200 again (the services reconnected by themselves)" 60 t3_api_ok
   check "still no restart" "$(restarts)" "$R0"
 fi
 
@@ -215,12 +214,12 @@ if want T5; then
   TOOL=$(detect_tool)
   info "building and loading order-service:1.1 into $TOOL"
   build_images 1.1 order-service
-  load_images "$TOOL" order-service:1.1 >/dev/null
+  load_images "$TOOL" parcelpilot/order-service:1.1 >/dev/null
   load_loop "$WORK/t5.log" "$ADMIN" &
   LOAD=$!
   sleep 3
-  kc set image deployment/order-service order-service=order-service:1.1 >/dev/null
-  info "kubectl set image deployment/order-service order-service=order-service:1.1"
+  kc set image deployment/order-service order-service=parcelpilot/order-service:1.1 >/dev/null
+  info "kubectl set image deployment/order-service order-service=parcelpilot/order-service:1.1"
   kc rollout status deployment/order-service --timeout=300s | sed 's/^/     /'
   wait_for "the old order pods have drained and terminated" 60 t5_old_pods_gone
   check "every response now comes from version 1.1" "$(for _ in $(seq 10); do probe_orders "$ADMIN"; done | awk '{print $2}' | sort -u)" "1.1"

@@ -1,7 +1,0 @@
-# Phase 7: every object of the system lives in the `ecommerce` namespace.
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: ecommerce
-  labels:
-    app.kubernetes.io/part-of: ecommerce

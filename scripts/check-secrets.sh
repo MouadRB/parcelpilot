@@ -12,7 +12,7 @@ if git grep -nIE '(AKIA|ASIA)[0-9A-Z]{16}|aws_secret_access_key[[:space:]]*[=:][
   status=1
 fi
 # files that must never be versioned
-if git ls-files | grep -nE '(^|/)(\.terraform/|terraform\.tfstate|credentials$|kubeconfig$)|\.tfvars$'; then
+if git ls-files | grep -nE '(^|/)(\.terraform/|terraform\.tfstate|credentials$|kubeconfig$|secrets\.env$)|\.tfvars$'; then
   echo "✘ Terraform state, tfvars or credential files are tracked" >&2
   status=1
 fi

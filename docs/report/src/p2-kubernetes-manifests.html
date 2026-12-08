@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Part 2 — Kubernetes Manifests</title>
+  <link rel="stylesheet" href="report.css">
+  <style>
+    .pipeline { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; margin: 8px 0 4px; }
+    .stage { border-radius: 8px; padding: 6px 5px; font-size: 7.4pt; line-height: 1.3; background: var(--bg-secondary); break-inside: avoid; }
+    .stage b { display: block; font-family: "Geist Mono", monospace; font-size: 7pt; color: var(--accent-cta); font-weight: 500; }
+    .stage.tier { background: #e8f1fd; }
+    .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 0 8px; font-size: 8pt; }
+    .flow span.node { background: var(--bg-secondary); border-radius: 999px; padding: 2px 8px; }
+    .flow span.arrow { color: var(--text-muted); }
+    .small { font-size: 8.4pt; color: var(--text-secondary); }
+    table { table-layout: fixed; break-inside: auto; }
+    tr { break-inside: avoid; }
+    td.mono { word-break: break-word; }
+  </style>
+</head>
+<body>
+  <h1>Part 2 — Kubernetes Manifests</h1>
+
+  <h2>What was done</h2>
+  <p>
+    The Kubernetes manifests of ParcelPilot were rebuilt so that the same description of the platform can be deployed on a
+    local cluster and on Amazon EKS. They are organised with <strong>Kustomize</strong>, which is built into
+    <code>kubectl</code>: a <code>k8s/base/</code> folder holds every object without environment details, and two
+    <strong>overlays</strong> add what differs per cluster — <code>k8s/overlays/kind</code> for the local rehearsal and
+    <code>k8s/overlays/eks</code> for AWS. Everything runs in the <code>retail</code> namespace.
+  </p>
+  <ul>
+    <li><strong>One PostgreSQL server, seven databases.</strong> The seven PostgreSQL pods were replaced by a single StatefulSet whose
+        init script creates one database per service (auth, customers, inventory, orders, payments, shipping, notifications).
+        The services stay isolated from each other while the cluster runs 6 fewer pods.</li>
+    <li><strong>New workloads:</strong> the cart-service (DynamoDB) and the Next.js storefront, packaged in its own non-root image.
+        The storefront is now the <strong>public entry point</strong>; the NGINX API gateway became an internal service that only the
+        storefront calls. The gateway configuration gained the cart and public catalog routes.</li>
+    <li><strong>Secrets are generated, never committed.</strong> <code>scripts/k8s-secrets.sh</code> creates random passwords and keys
+        per environment in a git-ignored <code>secrets.env</code>; Kustomize turns it into the <code>app-secrets</code> Secret.</li>
+    <li><strong>Hardened pods:</strong> non-root users, no privilege escalation, all Linux capabilities dropped, read-only root filesystem
+        (temporary files go to <code>emptyDir</code> volumes), no service-account token mounted.</li>
+    <li><strong>Health and updates:</strong> every service has a startup, a liveness (<code>/health</code>) and a readiness
+        (<code>/ready</code>) probe; rolling updates use <code>maxSurge 1 / maxUnavailable 0</code> and a 5-second
+        <code>preStop</code> pause. The storefront has a HorizontalPodAutoscaler (2 to 5 replicas, 70 % CPU).</li>
+  </ul>
+  <p>
+    The platform was deployed on a local <strong>kind</strong> cluster with 1 control plane and 2 workers (like the two EKS nodes):
+    16 pods spread over both workers, about 130m CPU and 1 GiB of memory in use. The end-to-end smoke test (29 checks: register,
+    DynamoDB cart, order paid then shipped through RabbitMQ) and the resilience tests (self-healing, load balancing, database outage
+    without restarts, rolling update and rollback with 0 failed requests out of 486, NetworkPolicy) all passed. The EKS overlay was
+    validated object by object by the Kubernetes API server.
+  </p>
+
+  <h2>The Kubernetes deployment pipeline</h2>
+  <p>
+    <code>./scripts/k8s-deploy.sh kind</code> runs the deployment as nine ordered stages. Every object carries a <code>tier</code>
+    label (<code>config</code>, <code>data</code>, <code>backend</code>, <code>edge</code>); the pipeline applies one tier at a time
+    and waits until it is healthy before starting the next, so a failure stops at the layer that broke instead of leaving a
+    half-started platform.
+  </p>
+  <div class="pipeline">
+    <div class="stage"><b>1 · cluster</b>kind: 1 control plane + 2 workers</div>
+    <div class="stage"><b>2 · images</b>9 images built, loaded into the nodes</div>
+    <div class="stage"><b>3 · metrics</b>metrics-server for the HPA</div>
+    <div class="stage"><b>4 · secrets</b>random <code>secrets.env</code></div>
+    <div class="stage"><b>5 · render</b>kustomize build, client validation</div>
+    <div class="stage tier"><b>6 · config</b>namespace, ConfigMap, Secret</div>
+    <div class="stage tier"><b>7 · data</b>PostgreSQL, RabbitMQ, DynamoDB</div>
+    <div class="stage tier"><b>8 · backend</b>8 microservices</div>
+    <div class="stage tier"><b>9 · edge</b>gateway, storefront, HPA</div>
+  </div>
+  <ol class="small" style="padding-left:16px;margin-top:4px">
+    <li><strong>Cluster.</strong> Created from <code>k8s/cluster/kind-config.yaml</code> if it does not exist; the control plane maps
+        NodePort 30080 to <code>localhost:30080</code>. On AWS this stage is the EKS cluster created by Terraform (P5).</li>
+    <li><strong>Images.</strong> The eight services are built from the shared multi-stage <code>Dockerfile</code>
+        (<code>--build-arg SERVICE=…</code>) and the storefront from <code>ui/Dockerfile</code>, all tagged
+        <code>parcelpilot/&lt;name&gt;:1.0</code>, then loaded into the three nodes. Public images (PostgreSQL, RabbitMQ, NGINX,
+        DynamoDB Local) are pulled by the nodes themselves. On EKS, images are pushed to Amazon ECR instead (P6, P7).</li>
+    <li><strong>metrics-server.</strong> Installed in <code>kube-system</code>: it collects CPU and memory per pod, which the HPA needs.</li>
+    <li><strong>Secrets.</strong> <code>secrets.env</code> is created once per environment with random database, RabbitMQ, JWT and
+        internal-API keys, and admin/staff passwords. It never leaves the machine and is not in Git.</li>
+    <li><strong>Render.</strong> <code>kubectl kustomize k8s/overlays/kind</code> merges the base with the overlay: it sets the
+        namespace, generates the Secret, rewrites the image names and tags, adds DynamoDB Local and patches the storefront Service to a
+        NodePort and the cart-service to use DynamoDB Local — 33 objects. A client-side dry run checks the result.</li>
+    <li><strong>Config tier.</strong> The namespace, the <code>app-config</code> ConfigMap and the <code>app-secrets</code> Secret are
+        applied first, because every pod reads them. Once the namespace exists, the API server validates all 33 objects in a
+        server-side dry run before anything else is created.</li>
+    <li><strong>Data tier.</strong> PostgreSQL and RabbitMQ are StatefulSets: each gets a stable name (<code>postgres-0</code>) and a
+        PersistentVolumeClaim, so data survives pod restarts. On its first start PostgreSQL runs the init script that creates the seven
+        databases. The pipeline waits for <code>kubectl rollout status</code> on each data workload.</li>
+    <li><strong>Backend tier.</strong> The eight Deployments and their ClusterIP Services are applied, with the NetworkPolicy that only
+        lets the order-service (and the gateway) reach the payment-service. Each pod passes its startup probe (database connected,
+        schema migrated) and then its readiness probe; only Ready pods are added to their Service, and the pipeline waits for every rollout.</li>
+    <li><strong>Edge tier.</strong> The API gateway (NGINX, configuration in a ConfigMap) and the storefront are applied last, when
+        everything they route to is Ready, together with the storefront HPA. The run ends with a summary of the pods.</li>
+  </ol>
+  <p class="small"><strong>Request path inside the cluster:</strong></p>
+  <div class="flow">
+    <span class="node">browser</span><span class="arrow">→</span>
+    <span class="node">storefront Service (NodePort / AWS LB)</span><span class="arrow">→</span>
+    <span class="node">storefront pods (Next.js)</span><span class="arrow">→</span>
+    <span class="node">api-gateway ClusterIP</span><span class="arrow">→</span>
+    <span class="node">NGINX + JWT check</span><span class="arrow">→</span>
+    <span class="node">service ClusterIP</span><span class="arrow">→</span>
+    <span class="node">service pod</span><span class="arrow">→</span>
+    <span class="node">PostgreSQL · RabbitMQ · DynamoDB</span>
+  </div>
+  <p class="small">
+    <strong>Updates after the first deployment</strong> follow the same objects: <code>kubectl set image</code> starts a rolling
+    update — Kubernetes adds one new pod, waits for its readiness probe, removes one old pod (which first leaves the Service, waits 5 s
+    in <code>preStop</code> and finishes its in-flight requests), and repeats; <code>kubectl rollout undo</code> returns to the previous
+    ReplicaSet. A crashed or deleted pod is recreated by its Deployment, and a pod whose dependency is down is only removed from
+    traffic (readiness), never restarted (liveness ignores dependencies).
+  </p>
+
+  <h2>Objects created</h2>
+  <table>
+    <thead><tr><th style="width:21%">Kind</th><th style="width:24%">Name</th><th style="width:8%">Tier</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>Namespace</td><td class="mono">retail</td><td>config</td><td>Isolates every ParcelPilot object.</td></tr>
+      <tr><td>ConfigMap</td><td class="mono">app-config</td><td>config</td><td>Shared non-sensitive settings: service URLs, DynamoDB table, gateway URL, token lifetimes.</td></tr>
+      <tr><td>Secret</td><td class="mono">app-secrets</td><td>config</td><td>Generated per environment: database, RabbitMQ, JWT and internal keys, admin and staff passwords.</td></tr>
+      <tr><td>StatefulSet + Service + ConfigMap</td><td class="mono">postgres · postgres-init</td><td>data</td><td>One PostgreSQL 16 server with 7 databases, 5 GiB volume, init script.</td></tr>
+      <tr><td>StatefulSet + Service</td><td class="mono">rabbitmq</td><td>data</td><td>Message broker for order, payment, shipping and notification events, 1 GiB volume.</td></tr>
+      <tr><td>Deployment + Service</td><td class="mono">dynamodb-local</td><td>data</td><td>kind overlay only: stands in for Amazon DynamoDB.</td></tr>
+      <tr><td>Deployment + Service ×8</td><td class="mono">auth, customer, inventory, order (×2), payment, shipping, notification, cart</td><td>backend</td><td>The microservices: probes, rolling updates, hardened security context, ClusterIP Service each.</td></tr>
+      <tr><td>NetworkPolicy</td><td class="mono">payment-allow-order-only</td><td>backend</td><td>Only the order-service, the gateway and Prometheus may reach the payment-service.</td></tr>
+      <tr><td>Deployment + Service + ConfigMap</td><td class="mono">api-gateway</td><td>edge</td><td>NGINX gateway (2 replicas), internal ClusterIP, JWT validation and routing.</td></tr>
+      <tr><td>Deployment + Service</td><td class="mono">storefront</td><td>edge</td><td>Next.js storefront (2 replicas), public: NodePort 30080 on kind, LoadBalancer on EKS.</td></tr>
+      <tr><td>HorizontalPodAutoscaler</td><td class="mono">storefront</td><td>edge</td><td>Scales the storefront from 2 to 5 replicas at 70 % CPU.</td></tr>
+      <tr><td>StorageClass</td><td class="mono">gp3</td><td>config</td><td>EKS overlay only: default class, encrypted EBS gp3 volumes deleted with their claims.</td></tr>
+    </tbody>
+  </table>
+
+  <table>
+    <thead><tr><th style="width:24%">Overlay setting</th><th style="width:38%">kind (local)</th><th>eks (AWS)</th></tr></thead>
+    <tbody>
+      <tr><td>Images</td><td class="mono">parcelpilot/&lt;name&gt;:1.0 (loaded locally)</td><td class="mono">&lt;account&gt;.dkr.ecr.us-east-1.amazonaws.com/parcelpilot/&lt;name&gt;</td></tr>
+      <tr><td>Storefront exposure</td><td>NodePort 30080</td><td>LoadBalancer (internet-facing Network Load Balancer)</td></tr>
+      <tr><td>Carts</td><td>DynamoDB Local in the cluster</td><td>Amazon DynamoDB table <code>parcelpilot-carts</code>, LabRole credentials</td></tr>
+      <tr><td>Storage</td><td>kind default (local path)</td><td>gp3 StorageClass (EBS CSI driver)</td></tr>
+    </tbody>
+  </table>
+
+  <table>
+    <thead><tr><th style="width:24%">Script</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">scripts/k8s-deploy.sh</td><td>The nine-stage deployment pipeline described above.</td></tr>
+      <tr><td class="mono">scripts/k8s-secrets.sh</td><td>Generates the per-environment <code>secrets.env</code>.</td></tr>
+      <tr><td class="mono">scripts/k8s-smoke.sh</td><td>29 end-to-end checks through the storefront: workloads, security, gateway health, account, cart, order.</td></tr>
+      <tr><td class="mono">scripts/k8s-tests.sh</td><td>Resilience tests: self-healing, load balancing, database outage, rolling update and rollback, NetworkPolicy.</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>

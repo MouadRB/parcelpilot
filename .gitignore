@@ -31,3 +31,6 @@ kubeconfig
 *.kubeconfig
 # Lambda build artifacts
 *.zip
+
+# Kubernetes secrets generated per environment by scripts/k8s-secrets.sh
+k8s/overlays/*/secrets.env

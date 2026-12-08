@@ -1,0 +1,6 @@
+# Everything ParcelPilot runs in the `retail` namespace (name required by the mini-project).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: retail
+  labels: { tier: config, app.kubernetes.io/part-of: parcelpilot }

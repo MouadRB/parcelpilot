@@ -1,4 +1,4 @@
-# Bonus (Task 7.10): zero trust for the Payment Service.
+# Zero trust for the Payment Service.
 #
 # As soon as a NetworkPolicy selects the payment pods, every incoming
 # connection not listed below is dropped. Allowed sources:
@@ -15,7 +15,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: payment-allow-order-only
-  namespace: ecommerce
+  labels: { tier: backend }
 spec:
   podSelector:
     matchLabels: { app: payment-service }

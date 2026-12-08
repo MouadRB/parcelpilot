@@ -1,13 +1,10 @@
-# RabbitMQ (Phase 2 asynchronous communication): a StatefulSet with one replica
-# and a persistent volume, so queued messages survive a pod restart. The pod
-# keeps the stable hostname rabbitmq-0, hence the same Erlang node name and data
-# directory after a restart.
+# RabbitMQ (asynchronous events): one replica with a persistent volume, so queued messages survive
+# a pod restart (stable hostname rabbitmq-0 = same Erlang node name and data directory).
 apiVersion: v1
 kind: Service
 metadata:
   name: rabbitmq
-  namespace: ecommerce
-  labels: { app: rabbitmq }
+  labels: { app: rabbitmq, tier: data }
 spec:
   clusterIP: None # headless: governs the StatefulSet, `rabbitmq` resolves to the pod IP
   selector: { app: rabbitmq }
@@ -20,8 +17,7 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: rabbitmq
-  namespace: ecommerce
-  labels: { app: rabbitmq, tier: messaging }
+  labels: { app: rabbitmq, tier: data }
 spec:
   serviceName: rabbitmq
   replicas: 1
@@ -29,7 +25,7 @@ spec:
     matchLabels: { app: rabbitmq }
   template:
     metadata:
-      labels: { app: rabbitmq, tier: messaging }
+      labels: { app: rabbitmq, tier: data }
     spec:
       terminationGracePeriodSeconds: 30
       containers:

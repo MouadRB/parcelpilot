@@ -1,101 +1,91 @@
 #!/usr/bin/env bash
-# Phase 7 - Task 7.1 to 7.7: creates a local cluster, builds and loads the
-# versioned images, then deploys the whole system with the k8s/ manifests.
+# ParcelPilot Kubernetes deployment pipeline (local rehearsal on kind).
 #
-#   ./scripts/k8s-deploy.sh [kind|k3d|minikube]     (default: kind)
+#   ./scripts/k8s-deploy.sh kind           create the cluster, build, load, deploy (≈10 min first time)
+#   SKIP_BUILD=true ./scripts/k8s-deploy.sh kind   re-apply manifests only
 #
-# Environment:
-#   VERSION=1.0            image tag
-#   OBSERVABILITY=false    skip the optional in-cluster Prometheus + Grafana
-#
-# Requires docker, kubectl, jq and the chosen cluster tool. Re-running it is
-# safe: an existing cluster is reused and manifests are re-applied.
+# Stages: 1 cluster · 2 images · 3 metrics-server · 4 secrets · 5 render + validate
+#         6 config · 7 data tier · 8 backend · 9 edge · summary
+# Each stage applies only the objects labelled with its tier and waits until they are Ready,
+# so a failure stops the pipeline at the layer that broke. The EKS variant (overlays/eks,
+# images in ECR) is deployed in P6.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/k8s-lib.sh
 
-TOOL=${1:-kind}
-VERSION=${VERSION:-1.0}
-OBSERVABILITY=${OBSERVABILITY:-true}
-METRICS_SERVER_VERSION=v0.7.2
+TARGET=${1:-kind}
+[[ "$TARGET" == kind ]] || { echo "usage: $0 kind   (EKS deployment comes with P6)" >&2; exit 1; }
+OVERLAY=k8s/overlays/kind
+VERSION=1.0
+METRICS_SERVER_VERSION=v0.9.1
 BOLD=$'\e[1m'; RESET=$'\e[0m'
 step() { printf '\n%s== %s ==%s\n' "$BOLD" "$1" "$RESET"; }
+for bin in docker kubectl kind jq openssl; do command -v "$bin" >/dev/null || { echo "missing tool: $bin (run: mise install)" >&2; exit 1; }; done
 
-for bin in docker kubectl jq "$TOOL"; do
-  command -v "$bin" >/dev/null || { echo "missing required tool: $bin" >&2; exit 1; }
-done
+step "1. Cluster (kind: 1 control plane + 2 workers)"
+kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME" || kind create cluster --config k8s/cluster/kind-config.yaml
+kubectl config use-context "kind-$CLUSTER_NAME" >/dev/null
+kubectl get nodes -o wide | sed 's/^/   /'
 
-step "1. Cluster ($TOOL)"
-case "$TOOL" in
-  kind)
-    kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME" ||
-      kind create cluster --config k8s/cluster/kind-config.yaml
-    kubectl config use-context "kind-$CLUSTER_NAME" >/dev/null
-    ;;
-  k3d)
-    k3d cluster list "$CLUSTER_NAME" >/dev/null 2>&1 ||
-      k3d cluster create "$CLUSTER_NAME" -p "30080:30080@server:0" -p "30030:30030@server:0" -p "30090:30090@server:0"
-    kubectl config use-context "k3d-$CLUSTER_NAME" >/dev/null
-    ;;
-  minikube)
-    minikube status >/dev/null 2>&1 || minikube start --memory=8192 --cpus=4 --cni=calico
-    kubectl config use-context minikube >/dev/null
-    ;;
-  *) echo "usage: $0 [kind|k3d|minikube]" >&2; exit 1 ;;
-esac
-kubectl cluster-info | head -1
-
-step "2. Build the images (tag $VERSION)"
-build_images "$VERSION" "${APP_SERVICES[@]}"
-
-step "3. Load the images into the cluster"
-IMAGES=()
-for service in "${APP_SERVICES[@]}"; do IMAGES+=("$service:$VERSION"); done
-load_images "$TOOL" "${IMAGES[@]}"
-
-step "4. metrics-server (required by the HPA)"
-case "$TOOL" in
-  minikube) minikube addons enable metrics-server ;;
-  k3d) echo "   built into k3s" ;;
-  kind)
-    if ! kubectl get deployment metrics-server -n kube-system >/dev/null 2>&1; then
-      kubectl apply -f "https://github.com/kubernetes-sigs/metrics-server/releases/download/$METRICS_SERVER_VERSION/components.yaml"
-      # kind kubelets use self-signed certificates
-      kubectl patch deployment metrics-server -n kube-system --type=json \
-        -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
-    fi
-    ;;
-esac
-
-step "5. Deploy the system (kubectl apply -f k8s/)"
-kubectl apply -f k8s/
-if [[ "$VERSION" != "1.0" ]]; then
-  for service in "${APP_SERVICES[@]}"; do kc set image "deployment/$service" "$service=$service:$VERSION"; done
+step "2. Images (parcelpilot/*:$VERSION built locally, loaded into the nodes)"
+if [[ "${SKIP_BUILD:-false}" != true ]]; then
+  build_images "$VERSION" "${APP_SERVICES[@]}" storefront
+  # only our own (single-platform) images are loaded; the nodes pull the public multi-platform
+  # images (postgres, rabbitmq, nginx, dynamodb-local) themselves, as EKS nodes will
+  IMAGES=()
+  for name in "${APP_SERVICES[@]}" storefront; do IMAGES+=("parcelpilot/$name:$VERSION"); done
+  load_images kind "${IMAGES[@]}" >/dev/null
+  echo "   loaded ${#IMAGES[@]} ParcelPilot images into the kind nodes"
 fi
 
-if [[ "$OBSERVABILITY" == "true" ]]; then
-  step "6. Optional observability (Prometheus + Grafana)"
-  kc create configmap grafana-dashboards --from-file=observability/grafana/dashboards --dry-run=client -o yaml | kubectl apply -f -
-  kubectl apply -f k8s/observability/
+step "3. metrics-server (resource metrics for the HorizontalPodAutoscaler)"
+if ! kubectl get deployment metrics-server -n kube-system >/dev/null 2>&1; then
+  kubectl apply -f "https://github.com/kubernetes-sigs/metrics-server/releases/download/$METRICS_SERVER_VERSION/components.yaml" >/dev/null
+  # kind kubelets use self-signed certificates
+  kubectl patch deployment metrics-server -n kube-system --type=json \
+    -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]' >/dev/null
 fi
+echo "   metrics-server installed"
 
-step "Waiting for the rollouts"
-for sts in rabbitmq auth-db customer-db inventory-db order-db payment-db shipping-db notification-db; do
-  kc rollout status "statefulset/$sts" --timeout=300s
-done
-for deploy in "${APP_SERVICES[@]}" api-gateway; do
-  kc rollout status "deployment/$deploy" --timeout=300s
-done
-kc get pods -o wide
+step "4. Secrets (generated once per environment, never committed)"
+scripts/k8s-secrets.sh kind
 
-cat <<EOF
+step "5. Render the manifests (kustomize: base + kind overlay)"
+RENDERED=$(mktemp --suffix=.yaml)
+kubectl kustomize "$OVERLAY" >"$RENDERED"
+echo "   $(grep -c '^kind:' "$RENDERED") objects rendered from $OVERLAY"
+kubectl apply --dry-run=client -f "$RENDERED" >/dev/null
+echo "   client-side validation passed"
 
-${BOLD}The system is deployed in the namespace $NS.${RESET}
-  Gateway:    kubectl port-forward svc/api-gateway 8080:80 -n $NS   -> http://localhost:8080/health
-              (kind/k3d: also http://localhost:30080 through the NodePort)
-  Tests:      ./scripts/k8s-tests.sh                (T1 to T6)
-  Load test:  see k8s/loadtest/charge.js
-EOF
-if [[ "$OBSERVABILITY" == "true" ]]; then
-  echo "  Grafana:    http://localhost:30030 (admin / admin), or kubectl port-forward svc/grafana 3000:3000 -n $NS"
-fi
+apply_tier() { kubectl apply -k "$OVERLAY" -l "tier=$1" | sed 's/^/   /'; }
+
+step "6. Config tier: namespace, ConfigMaps, Secret (+ server-side validation of everything)"
+apply_tier config
+# the namespace exists now: the API server validates every object without creating it
+kubectl apply --dry-run=server -f "$RENDERED" >/dev/null
+echo "   server-side validation of all objects passed"
+rm -f "$RENDERED"
+
+step "7. Data tier: PostgreSQL, RabbitMQ, DynamoDB Local"
+apply_tier data
+kc rollout status statefulset/postgres --timeout=300s | sed 's/^/   /'
+kc rollout status statefulset/rabbitmq --timeout=300s | sed 's/^/   /'
+kc rollout status deployment/dynamodb-local --timeout=180s | sed 's/^/   /'
+
+step "8. Backend tier: 8 microservices"
+apply_tier backend
+for deploy in "${APP_SERVICES[@]}"; do kc rollout status "deployment/$deploy" --timeout=300s | sed 's/^/   /'; done
+
+step "9. Edge tier: API gateway, storefront and its autoscaler"
+apply_tier edge
+for deploy in "${EDGE_DEPLOYMENTS[@]}"; do kc rollout status "deployment/$deploy" --timeout=300s | sed 's/^/   /'; done
+
+step "Summary"
+kc get pods -o wide | sed 's/^/   /'
+cat <<SUMMARY
+
+${BOLD}ParcelPilot is deployed in the namespace $NS.${RESET}
+  Storefront: http://localhost:30080
+  Smoke test: ./scripts/k8s-smoke.sh
+  Admin:      $ADMIN_EMAIL / see k8s/overlays/kind/secrets.env
+SUMMARY

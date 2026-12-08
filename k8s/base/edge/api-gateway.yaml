@@ -6,8 +6,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: api-gateway-config
-  namespace: ecommerce
-  labels: { app: api-gateway }
+  labels: { app: api-gateway, tier: edge }
 data:
   nginx.conf: |
     # =============================================================================
@@ -39,6 +38,14 @@ data:
         uninitialized_variable_warn off;
 
         js_import health from /etc/nginx/k8s/health.js;
+
+        # The storefront proxies browser calls server-side and forwards the shopper's address:
+        # trust it from pod/node ranges so per-IP limits and logs see the real client.
+        set_real_ip_from 10.0.0.0/8;
+        set_real_ip_from 172.16.0.0/12;
+        set_real_ip_from 192.168.0.0/16;
+        real_ip_header X-Forwarded-For;
+        real_ip_recursive on;
 
         # ----------------------------------------------------------- correlation id
         map $request_id $generated_correlation_id {
@@ -88,6 +95,7 @@ data:
         upstream payment_service      { server payment-service:3004; }
         upstream shipping_service     { server shipping-service:3005; }
         upstream notification_service { server notification-service:3006; }
+        upstream cart_service         { server cart-service:3008; }
 
         server {
             listen 8080;
@@ -206,6 +214,7 @@ data:
                 location = /_health/payment-service      { proxy_pass http://payment_service/ready; }
                 location = /_health/shipping-service     { proxy_pass http://shipping_service/ready; }
                 location = /_health/notification-service { proxy_pass http://notification_service/ready; }
+                location = /_health/cart-service         { proxy_pass http://cart_service/ready; }
             }
 
             # ------------------------------------------------- public: authentication
@@ -247,6 +256,17 @@ data:
                 include /etc/nginx/k8s/jwt-auth.conf;
                 proxy_pass http://notification_service/notifications;
             }
+            location /api/carts {
+                include /etc/nginx/k8s/jwt-auth.conf;
+                proxy_pass http://cart_service/carts;
+            }
+
+            # public, read-only storefront catalog (no account needed)
+            location /api/catalog/ {
+                limit_req zone=api_per_ip burst=2000 nodelay;
+                limit_except GET { deny all; }
+                proxy_pass http://inventory_service/catalog/;
+            }
 
             # anything else (including the services' /internal endpoints) is not routed
             location / {
@@ -280,6 +300,7 @@ data:
       'payment-service',
       'shipping-service',
       'notification-service',
+      'cart-service',
     ];
 
     function check(r, name) {
@@ -331,8 +352,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: api-gateway
-  namespace: ecommerce
-  labels: { app: api-gateway, tier: gateway }
+  labels: { app: api-gateway, tier: edge }
 spec:
   replicas: 2
   revisionHistoryLimit: 5
@@ -343,7 +363,7 @@ spec:
     rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
   template:
     metadata:
-      labels: { app: api-gateway, tier: gateway }
+      labels: { app: api-gateway, tier: edge }
     spec:
       terminationGracePeriodSeconds: 30
       containers:
@@ -373,18 +393,14 @@ spec:
         - name: config
           configMap: { name: api-gateway-config }
 ---
-# Entry point of the cluster:
-#   kubectl port-forward svc/api-gateway 8080:80 -n ecommerce   -> http://localhost:8080
-#   or the NodePort 30080 (kind/k3d clusters created from k8s/cluster map it to
-#   http://localhost:30080; minikube: `minikube service api-gateway -n ecommerce --url`)
+# Internal entry point of the API: only the storefront calls it (the browser never does).
 apiVersion: v1
 kind: Service
 metadata:
   name: api-gateway
-  namespace: ecommerce
-  labels: { app: api-gateway }
+  labels: { app: api-gateway, tier: edge }
 spec:
-  type: NodePort
+  type: ClusterIP
   selector: { app: api-gateway }
   ports:
-    - { name: http, port: 80, targetPort: http, nodePort: 30080 }
+    - { name: http, port: 80, targetPort: http }

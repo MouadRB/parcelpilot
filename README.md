@@ -469,21 +469,20 @@ Jaeger, look for the `api-gateway` or `order-service` service.
 
 ## 8. Phase 7: Kubernetes
 
-The `k8s/` directory deploys the whole system on a local cluster (kind, k3d or
-minikube) in the `ecommerce` namespace:
+The `k8s/` directory deploys the whole platform in the `retail` namespace, with Kustomize:
+an environment-independent `base/` and one overlay per cluster (`kind` locally, `eks` on AWS).
 
-* **Services:** 7 Deployments, each with a ClusterIP Service.
-* **Data:** 7 PostgreSQL StatefulSets and 1 RabbitMQ StatefulSet, each with a persistent volume.
-* **Gateway:** the NGINX gateway (2 replicas), with its configuration in a ConfigMap and a NodePort Service.
-* **Configuration:** a ConfigMap and a Secret.
-* **Autoscaling:** an HPA on the Order Service (CPU 70 %, 2 to 8 replicas).
-* **Security:** a NetworkPolicy that isolates Payment.
+* **Services:** 8 microservice Deployments, each with a ClusterIP Service.
+* **Data:** one PostgreSQL StatefulSet holding the 7 service databases, and RabbitMQ, each with a
+  persistent volume. Carts live in DynamoDB (DynamoDB Local on kind).
+* **Edge:** the NGINX API gateway (internal ClusterIP) and the storefront, the public entry point
+  (NodePort on kind, AWS load balancer on EKS), with an HPA (2 to 5 replicas).
+* **Configuration:** a ConfigMap and a Secret generated per environment (never committed).
+* **Security:** non-root pods with a read-only root filesystem, and a NetworkPolicy that isolates Payment.
 
 ```bash
-./scripts/k8s-deploy.sh kind                              # cluster + versioned images + kubectl apply -f k8s/
-kubectl port-forward svc/api-gateway 8080:80 -n ecommerce
-./scripts/k8s-tests.sh                                    # T0 to T6: self-healing, load balancing,
-                                                          # readiness, autoscaling (k6), rolling update, NetworkPolicy
+./scripts/k8s-deploy.sh kind     # staged pipeline: config → data → backend → edge
+./scripts/k8s-smoke.sh           # end-to-end check through the storefront (http://localhost:30080)
 ```
 
 Service changes made for Kubernetes:
@@ -498,8 +497,7 @@ Service changes made for Kubernetes:
 * **Outbox with several replicas.** The relay locks its batches
   (`FOR UPDATE SKIP LOCKED`), so replicas do not publish the same events.
 
-Design choices, deployment order and troubleshooting are in
-[k8s/README.md](k8s/README.md). The report template is in [k8s/REPORT.md](k8s/REPORT.md).
+Layout and deployment pipeline: [k8s/README.md](k8s/README.md).
 
 ---
 

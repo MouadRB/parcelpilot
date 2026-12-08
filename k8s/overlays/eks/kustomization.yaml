@@ -1,0 +1,39 @@
+# Amazon EKS (AWS Academy Learner Lab). Images come from Amazon ECR; ACCOUNT_ID is replaced by
+# the deploy step with `aws sts get-caller-identity` (never hard-coded in Git).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: retail
+resources:
+  - ../../base
+  - storageclass-gp3.yaml
+
+secretGenerator:
+  - name: app-secrets
+    envs: [secrets.env]
+    options:
+      disableNameSuffixHash: true
+      labels: { tier: config }
+
+images:
+  - { name: parcelpilot/auth-service, newName: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/parcelpilot/auth-service, newTag: "1.0" }
+  - { name: parcelpilot/customer-service, newName: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/parcelpilot/customer-service, newTag: "1.0" }
+  - { name: parcelpilot/inventory-service, newName: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/parcelpilot/inventory-service, newTag: "1.0" }
+  - { name: parcelpilot/order-service, newName: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/parcelpilot/order-service, newTag: "1.0" }
+  - { name: parcelpilot/payment-service, newName: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/parcelpilot/payment-service, newTag: "1.0" }
+  - { name: parcelpilot/shipping-service, newName: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/parcelpilot/shipping-service, newTag: "1.0" }
+  - { name: parcelpilot/notification-service, newName: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/parcelpilot/notification-service, newTag: "1.0" }
+  - { name: parcelpilot/cart-service, newName: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/parcelpilot/cart-service, newTag: "1.0" }
+  - { name: parcelpilot/storefront, newName: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/parcelpilot/storefront, newTag: "1.0" }
+
+patches:
+  # public entry point: an AWS load balancer in front of the storefront (Service type=LoadBalancer)
+  - target: { kind: Service, name: storefront }
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: LoadBalancer
+      - op: add
+        path: /metadata/annotations
+        value:
+          service.beta.kubernetes.io/aws-load-balancer-type: nlb
+          service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing

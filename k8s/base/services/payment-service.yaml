@@ -1,22 +1,15 @@
-# payment-service: Payments (simulated gateway). Only the Order Service may call it
-# (NetworkPolicy, 50-payment-networkpolicy.yaml).
-#
-# Deployment (stateless pods) + ClusterIP Service (stable DNS name and virtual
-# IP; kube-proxy spreads the connections over the READY pods only).
+# payment-service: payments (simulated gateway) and refunds.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: payment-service
-  namespace: ecommerce
   labels: { app: payment-service, tier: backend }
 spec:
-  replicas: 2
+  replicas: 1
   revisionHistoryLimit: 5
   selector:
     matchLabels: { app: payment-service }
-  # Zero-downtime updates: one extra pod at a time (maxSurge), never fewer ready
-  # pods than requested (maxUnavailable 0). An old pod is only removed once its
-  # replacement passes the readiness probe.
+  # zero-downtime updates: one extra pod at a time, never fewer ready pods than requested
   strategy:
     type: RollingUpdate
     rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
@@ -24,15 +17,20 @@ spec:
     metadata:
       labels: { app: payment-service, tier: backend }
       annotations:
-        # read by the optional in-cluster Prometheus (k8s/observability)
         prometheus.io/scrape: "true"
         prometheus.io/port: "3004"
         prometheus.io/path: /metrics
     spec:
       terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # `node` user of the node:22-alpine image
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: payment-service
-          image: payment-service:1.0
+          image: parcelpilot/payment-service
           imagePullPolicy: IfNotPresent
           ports:
             - { name: http, containerPort: 3004 }
@@ -41,54 +39,52 @@ spec:
             - secretRef: { name: app-secrets }
           env:
             - { name: PORT, value: "3004" }
-            # $(VAR) is expanded from the variables above (ConfigMap + Secret)
             - name: DATABASE_URL
-              value: postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(PAYMENT_DB_HOST):5432/$(PAYMENT_DB_NAME)
+              value: postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(POSTGRES_HOST):5432/payments
             - name: RABBITMQ_URL
               value: amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@$(RABBITMQ_HOST):5672
-            # Downward API: the pod name, returned in the X-Pod-Name response header
+            # Downward API: pod name returned in the X-Pod-Name response header
             - name: POD_NAME
               valueFrom: { fieldRef: { fieldPath: metadata.name } }
-          # requests: reserved, used for scheduling and as the HPA reference
-          # (CPU utilization = usage / request); limits: CPU throttled, memory OOM-killed
           resources:
-            requests: { cpu: 100m, memory: 128Mi }
+            requests: { cpu: 50m, memory: 128Mi }
             limits: { cpu: 500m, memory: 256Mi }
-          # startup: the service connects to its database and migrates the
-          # schema before listening; liveness/readiness only start afterwards
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          # startup: connects to its dependencies (and migrates its schema) before listening
           startupProbe:
             httpGet: { path: /health, port: http }
             periodSeconds: 5
             failureThreshold: 30
-          # liveness: the process answers (no dependency check, otherwise a
-          # database outage would restart every replica in a loop)
+          # liveness: the process answers; never checks dependencies (no restart loops)
           livenessProbe:
             httpGet: { path: /health, port: http }
-            initialDelaySeconds: 20
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
-          # readiness: the database answers; a failing pod leaves the Service
-          # endpoints (no traffic) but is NOT restarted
+          # readiness: critical dependencies answer; a failing pod leaves the Service endpoints
           readinessProbe:
             httpGet: { path: /ready, port: http }
-            initialDelaySeconds: 5
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 2
           lifecycle:
-            # On deletion the pod is removed from the endpoints while SIGTERM is
-            # sent: waiting 5 s lets kube-proxy and NGINX stop sending it new
-            # requests before the server closes (no errors during rolling updates).
+            # let kube-proxy and NGINX stop routing to the pod before SIGTERM closes it
             preStop:
               exec: { command: ["sleep", "5"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: payment-service
-  namespace: ecommerce
-  labels: { app: payment-service }
+  labels: { app: payment-service, tier: backend }
 spec:
   type: ClusterIP
   selector: { app: payment-service }
