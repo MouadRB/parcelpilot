@@ -51,7 +51,9 @@ stage_quality() {
   tf fmt -check -recursive >/dev/null || fail "terraform fmt -recursive needed"
   ok "formatting"
   tf validate >/dev/null && ok "validation"
-  tf test >/dev/null || fail "terraform test failed (run it in $TF_DIR to see why)"
+  # hermetic: the operator's TF_VAR_* (e.g. TF_VAR_jenkins_enabled=true) must not change the offline tests
+  env $(compgen -e | grep '^TF_VAR_' | sed 's/^/-u /') terraform -chdir="$TF_DIR" test >/dev/null ||
+    fail "terraform test failed (run it in $TF_DIR to see why)"
   ok "offline plan tests (mocked AWS provider)"
 }
 
