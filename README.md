@@ -22,6 +22,21 @@ It implements all seven phases of the case study:
 | 6 | Structured JSON logs + correlation IDs, Prometheus metrics, ELK, Grafana dashboards, alerting, Jaeger tracing | `packages/common/src/logger.ts`, `metrics.ts`, `tracing.ts`, `observability/` |
 | 7 | Kubernetes: Deployments, Services, StatefulSets, ConfigMap/Secret, probes, resources, HPA, rolling updates, NetworkPolicy | `k8s/`, `scripts/k8s-*.sh` (see [k8s/README.md](k8s/README.md)) |
 
+It also meets the seven criteria of the **DevOps & AWS Cloud mini-project** (AWS Academy Learner Lab); the
+step-by-step deployment is in [section 10](#10-aws-deployment-learner-lab):
+
+| Criterion | Where | Report |
+|---|---|---|
+| 1. Infrastructure as Code: VPC without NAT, EKS + 2 × t3.medium with LabRole, S3/DynamoDB remote state, clean apply/destroy | `terraform/`, `scripts/bootstrap-state.sh`, `scripts/infra.sh` | Parts 1, 5 |
+| 2. Jenkins CI/CD: GitHub webhook, Docker build, Trivy, ECR push, EKS deploy, rollout check | `Jenkinsfile`, `scripts/ci/`, `terraform/jenkins*.tf*`, `scripts/jenkins.sh` | Part 7 |
+| 3. Kubernetes: the microservices, probes, rolling update and rollback, HPA | `k8s/`, `scripts/rollout-test.sh`, `scripts/hpa-test.sh` | Parts 2, 3, 6, 10 |
+| 4. Observability: Prometheus + Grafana on gp3, exported JSON dashboard, tested alert, CloudWatch comparison | `monitoring/`, `scripts/monitoring.sh`, [docs/cloudwatch-vs-prometheus.md](docs/cloudwatch-vs-prometheus.md) | Part 8 |
+| 5. Managed and serverless: DynamoDB carts, CloudWatch alarm → SNS → Python Lambda → DynamoDB incidents + S3 | `services/cart-service`, `terraform/serverless.tf`, `lambda/`, `scripts/incidents.sh` | Parts 4, 9 |
+| 6. Security and FinOps: LabRole only, no AWS key in Git, restricted ports, CLI-verified cleanup | `scripts/check-secrets.sh`, `scripts/security-check.sh`, `scripts/cleanup.sh` | Parts 1, 10 |
+| 7. Documentation: this README, post-mortem, Learner Lab restrictions | [docs/postmortem/](docs/postmortem/), [docs/learner-lab-restrictions.md](docs/learner-lab-restrictions.md) | Part 11 |
+
+The reports of each part are in [docs/report/](docs/report/) (PDF, sources in `docs/report/src/`).
+
 ---
 
 ## 1. Quick start
@@ -540,7 +555,78 @@ Order creation responses:
 Every error has the form
 `{ "error": { "code", "message", "details" }, "correlationId" }`.
 
-## 10. AWS infrastructure (Terraform)
+## 10. AWS deployment (Learner Lab)
 
-The AWS Academy Learner Lab infrastructure (VPC, ECR, DynamoDB, EKS with 2 × t3.medium) is in
-[`terraform/`](terraform/README.md) and is driven by `./scripts/infra.sh plan|up|verify|down`.
+Everything below runs from a clean clone, in an AWS Academy Learner Lab session (us-east-1). Nothing is
+created by hand in the console, and no AWS key is ever written to the repository.
+
+### Architecture on AWS
+
+```
+GitHub ──push──► Jenkins (EC2 t3.medium, Elastic IP, LabInstanceProfile)
+                   │ test · docker build · Trivy · push ──► ECR (9 repositories)
+                   │ kubectl set image (ServiceAccount jenkins-deployer)
+                   ▼
+Internet ──► AWS load balancer ──► EKS eks-parcelpilot (1.35, 2 × t3.medium, public subnets, no NAT)
+                                    namespace retail: storefront (HPA 2-5) → api-gateway → 8 services,
+                                                      PostgreSQL + RabbitMQ on gp3 volumes
+                                    namespace monitoring: Prometheus, Grafana (gp3), alert rules
+                                    cart-service ──► DynamoDB parcelpilot-carts (via the node's LabRole)
+Node CPU ──► CloudWatch alarm ──► SNS ──► Lambda (Python) ──► DynamoDB parcelpilot-incidents + S3 archive
+Terraform state: S3 parcelpilot-tfstate-<account> + DynamoDB lock table (created once, kept)
+```
+
+### Prerequisites
+
+- Docker, `git`, `jq`, `curl`, and [mise](https://mise.jdx.dev) for the pinned tools: `mise install`
+  installs AWS CLI, Terraform, kubectl, Helm, k6 and kind at the versions in `mise.toml`.
+- A Learner Lab session: *Start Lab*, then *AWS Details → AWS CLI*; copy the credentials into
+  `~/.aws/credentials` (mode 600) and set the region: `aws configure set region us-east-1`. They expire with
+  the session (4 h) and must be copied again next time.
+- Optional: `export BUDGET_EMAIL=<address>` before the first run to receive the budget alerts.
+
+### One session
+
+```bash
+export TF_VAR_jenkins_enabled=true     # include the Jenkins server (omit for the cluster only)
+./scripts/up.sh                        # about 30 min: state bucket + budget, Terraform, images, app, monitoring
+```
+
+`up.sh` chains four scripts that can each be rerun alone:
+
+| Step | Command | What it does |
+|---|---|---|
+| 1 | `./scripts/infra.sh up` | Preflight, remote state and budget (`bootstrap-state.sh`), `terraform fmt/validate/test`, saved plan, apply (~56 resources), kubeconfig, verification |
+| 2 | `./scripts/k8s-deploy.sh eks` | Builds the images, pushes them to ECR, generates the secrets, deploys `k8s/overlays/eks` in stages |
+| 3 | `./scripts/monitoring.sh install` | kube-prometheus-stack, ServiceMonitors, alert rules, dashboards |
+| 4 | `./scripts/jenkins.sh setup` | Deploy ServiceAccount for Jenkins, its kubeconfig in SSM |
+
+It prints the storefront URL. Then, as needed:
+
+```bash
+STOREFRONT=http://<load balancer> ./scripts/k8s-smoke.sh # end-to-end order through the storefront
+./scripts/monitoring.sh grafana                          # Grafana on http://localhost:3000
+./scripts/jenkins.sh status && ./scripts/jenkins.sh password   # Jenkins URL and admin password
+./scripts/jenkins.sh webhook                             # GitHub push webhook (delete it after the session)
+./scripts/incidents.sh force | stress | history          # Part 9 incident chain
+./scripts/hpa-test.sh && ./scripts/rollout-test.sh       # Part 10 autoscaling and zero-downtime tests
+./scripts/security-check.sh                              # PASS / WARN / FAIL checklist
+```
+
+### End of every session (mandatory)
+
+```bash
+./scripts/cleanup.sh      # namespaces (load balancer, volumes) → terraform destroy → leftover check
+```
+
+It must end with **ALL CLEAR**: every billable resource type is checked with the CLI, and a check that cannot
+run counts as a failure. The state bucket, its lock table, the incident archive and the budget are kept.
+
+Approximate cost while running: EKS control plane 0.10 USD/h, three t3.medium (2 nodes + Jenkins) about
+0.125 USD/h, plus the load balancer, public IPv4 addresses and EBS volumes: about **0.30 USD per hour**. A
+destroyed environment costs almost nothing (a few KB in S3, an idle on-demand table).
+
+More detail: [terraform/README.md](terraform/README.md) (Terraform, Jenkins, incidents),
+[k8s/README.md](k8s/README.md), [monitoring/README.md](monitoring/README.md), [lambda/README.md](lambda/README.md),
+and the lab's restrictions and their workarounds in [docs/learner-lab-restrictions.md](docs/learner-lab-restrictions.md).
+Offline checks without an AWS account: `cd terraform && terraform init -backend=false && terraform test`.

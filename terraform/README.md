@@ -18,7 +18,7 @@ No IAM role is created: everything runs as the lab's `LabRole`.
 ```
 
 Offline (no AWS account): `cd terraform && terraform init -backend=false && terraform test`.
-Jenkins EC2 (Part 7) and the CloudWatch → SNS → Lambda resources (Part 9) are added to this stack later.
+The same stack also holds the Jenkins server (Part 7, optional) and the CloudWatch → SNS → Lambda chain (Part 9), below.
 
 ## Jenkins CI/CD server (Part 7)
 

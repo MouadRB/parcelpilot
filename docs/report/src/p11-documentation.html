@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Part 11 — Documentation</title>
+  <link rel="stylesheet" href="report.css">
+  <style>
+    table { table-layout: fixed; break-inside: auto; }
+    tr { break-inside: avoid; }
+    td.mono { word-break: break-word; }
+  </style>
+</head>
+<body>
+  <h1>Part 11 — Documentation</h1>
+
+  <h2>What was done</h2>
+  <p>
+    The repository was documented so that the whole project can be rebuilt from a clean clone in a new Learner Lab session, and the
+    choices made can be checked against the assignment.
+  </p>
+  <ul>
+    <li><strong>README.</strong> A table maps each of the seven evaluation criteria to the files that implement it and the report that
+        shows it. A new section <em>AWS deployment (Learner Lab)</em> gives the architecture on AWS, the prerequisites (pinned tools with
+        <code>mise install</code>, session credentials outside the repository), the session commands (<code>up.sh</code> and its four
+        steps, the tests, the mandatory <code>cleanup.sh</code> with its ALL CLEAR) and the running cost (about 0.30 USD per hour).</li>
+    <li><strong>Reproducible budget.</strong> The 10 USD monthly budget of Part 1 had been created by hand. It is now created by
+        <code>scripts/bootstrap-state.sh</code> (run at every session by <code>infra.sh</code>), with e-mail alerts at 80 % of the
+        actual and 100 % of the forecast spend when <code>BUDGET_EMAIL</code> is set, so no address is stored in Git. Both cases were
+        tested in the lab: the existing budget is left unchanged, and a test budget was created with its two alerts, then deleted.</li>
+    <li><strong>Learner Lab restrictions</strong> (<code>docs/learner-lab-restrictions.md</code>). Every restriction met during the
+        project, its effect and the workaround, with the file where it lives: no IAM roles (everything as <code>LabRole</code>, pods
+        through the node role with an IMDSv2 hop limit of 2), one EKS access entry per principal (Jenkins ServiceAccount), the denied
+        S3 Object Lock read (buckets created by the CLI), e-mail addresses in AWS errors, four-hour sessions, the explicit deny of a
+        stopped lab, and the capacity and cost choices.</li>
+    <li><strong>CloudWatch vs Prometheus</strong> (<code>docs/cloudwatch-vs-prometheus.md</code>), from measurements of this project:
+        the CloudWatch alarm took about 4.5 minutes to fire on a real CPU load and its data outlives the cluster; Prometheus scrapes
+        every 30 s, fired <code>PodCrashLooping</code> in 84 s and sees pods and application metrics, but costs about 360m CPU and
+        864 MiB of the cluster and loses its data at teardown. Conclusion: CloudWatch for the infrastructure and the incident trail,
+        Prometheus and Grafana for the application.</li>
+    <li><strong>Post-mortem.</strong> Its last action item (document the restrictions) is closed, and a one-page PDF is generated next
+        to the reports (<code>docs/report/postmortem-terraform-state-bucket.pdf</code>).</li>
+  </ul>
+
+  <h2>Objects and tools</h2>
+  <table>
+    <thead><tr><th style="width:36%">Item</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">README.md</td><td>Criteria table; section 10 <em>AWS deployment</em>: architecture, prerequisites, session, cleanup, cost.</td></tr>
+      <tr><td class="mono">docs/learner-lab-restrictions.md</td><td>Restrictions met, effects, workarounds, files.</td></tr>
+      <tr><td class="mono">docs/cloudwatch-vs-prometheus.md</td><td>Comparison table, observed strengths and limits, when to use which.</td></tr>
+      <tr><td class="mono">docs/postmortem/…state-bucket.md + PDF</td><td>Blameless post-mortem, one page.</td></tr>
+      <tr><td class="mono">scripts/bootstrap-state.sh</td><td>Now also creates the budget <code>parcelpilot-monthly</code> (idempotent, optional e-mail alerts).</td></tr>
+      <tr><td class="mono">terraform/README.md</td><td>Runbooks for the Terraform stack, Jenkins, incidents and Part 10 tests.</td></tr>
+      <tr><td class="mono">docs/report/</td><td>One PDF report per part (P0–P11), HTML sources and screenshots.</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>

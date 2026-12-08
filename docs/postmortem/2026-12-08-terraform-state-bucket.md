@@ -65,4 +65,4 @@ lifecycle and tags at every run, so a half-configured bucket is repaired by simp
 | Create the Part 9 incident archive bucket with the same script instead of `aws_s3_bucket` | Done (P9, `a6aa346`) |
 | Hide AWS error messages (they carry the e-mail) and treat any denied call as "not checked", never as "clean", in the check scripts | Done (P10: `aws-leftovers.sh`, `security-check.sh`) |
 | Add an HTTPS-only bucket policy to both buckets | Done (P9) |
-| Document the Learner Lab restrictions met (IAM roles, S3 Object Lock read, LabRole as the only role) in the README | P11 |
+| Document the Learner Lab restrictions met (IAM roles, S3 Object Lock read, LabRole as the only role) | Done (P11, `docs/learner-lab-restrictions.md`) |

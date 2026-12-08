@@ -3,6 +3,7 @@
 #   S3 bucket  parcelpilot-tfstate-<account>    Terraform state (Part 1): versioned, old versions expire after 30 days
 #   DynamoDB   parcelpilot-tf-locks             Terraform lock, key LockID (String), on-demand
 #   S3 bucket  parcelpilot-incidents-<account>  incident reports of the Lambda (Part 9), expire after 365 days
+#   Budget     parcelpilot-monthly              10 USD per month (Part 1); e-mail alerts if BUDGET_EMAIL is set
 # Both buckets: AES-256 encryption, public access blocked, HTTPS-only bucket policy.
 # AWS CLI and not Terraform: (1) the backend cannot keep its own state in a bucket that does not exist
 # yet, and (2) the Learner Lab organisation policy denies s3:GetBucketObjectLockConfiguration, which
@@ -56,3 +57,24 @@ ensure_bucket "$INCIDENTS_BUCKET" incident-archive
 aws s3api put-bucket-lifecycle-configuration --bucket "$INCIDENTS_BUCKET" --lifecycle-configuration \
   '{"Rules":[{"ID":"expire-incident-reports","Status":"Enabled","Filter":{"Prefix":"incidents/"},"Expiration":{"Days":365}}]}' >/dev/null
 ok "incident archive: reports expire after 365 days"
+
+# Monthly cost budget (Part 1): 10 USD, e-mail at 80% of the actual spend and at 100% of the forecast.
+# The address comes from BUDGET_EMAIL and is never written to the repository; without it the budget is
+# created without notifications. An existing budget is left as it is (its notifications included).
+BUDGET=parcelpilot-monthly
+if aws budgets describe-budget --account-id "$ACCOUNT_ID" --budget-name "$BUDGET" >/dev/null 2>&1; then
+  ok "budget $BUDGET exists"
+else
+  notifications=()
+  if [[ -n "${BUDGET_EMAIL:-}" ]]; then
+    notifications=(--notifications-with-subscribers "$(jq -nc --arg e "$BUDGET_EMAIL" '[
+      {Notification: {NotificationType: "ACTUAL", ComparisonOperator: "GREATER_THAN", Threshold: 80, ThresholdType: "PERCENTAGE"},
+       Subscribers: [{SubscriptionType: "EMAIL", Address: $e}]},
+      {Notification: {NotificationType: "FORECASTED", ComparisonOperator: "GREATER_THAN", Threshold: 100, ThresholdType: "PERCENTAGE"},
+       Subscribers: [{SubscriptionType: "EMAIL", Address: $e}]}]')")
+  fi
+  aws budgets create-budget --account-id "$ACCOUNT_ID" --budget "$(jq -nc --arg n "$BUDGET" '{BudgetName: $n,
+    BudgetLimit: {Amount: "10", Unit: "USD"}, TimeUnit: "MONTHLY", BudgetType: "COST"}')" "${notifications[@]}" 2>/dev/null \
+    || { echo "   budget $BUDGET could not be created (AWS error hidden: it contains the session e-mail)" >&2; exit 1; }
+  ok "budget $BUDGET created (10 USD/month${BUDGET_EMAIL:+, e-mail alerts at 80% actual and 100% forecast})"
+fi
