@@ -16,7 +16,9 @@ export const options = {
   ],
   thresholds: {
     http_req_failed: ['rate<0.01'], // under 1% errors while the storefront scales
-    'http_req_duration{page:home}': ['p(95)<2000'],
+    // server time (time to first byte): from a laptop, the total duration is dominated by the download over
+    // the home connection (measured on EKS: server p95 341 ms, download p95 5 s at ~10 Mbit/s)
+    'http_req_waiting{page:home}': ['p(95)<2000'],
   },
 };
 

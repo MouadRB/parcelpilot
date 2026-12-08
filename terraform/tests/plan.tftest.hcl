@@ -177,6 +177,10 @@ run "jenkins_server" {
     condition     = length(regexall("set \\+x[\\s\\S]*ADMIN_PASSWORD=\\$\\(openssl[\\s\\S]*put-parameter[\\s\\S]*secrets.env[\\s\\S]*\\nset -x\\n", aws_instance.jenkins[0].user_data)) == 1
     error_message = "tracing must be off while the secrets are generated and stored"
   }
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.eks_api_from_jenkins[0].from_port == 443 && aws_vpc_security_group_ingress_rule.eks_api_from_jenkins[0].referenced_security_group_id == aws_security_group.jenkins[0].id
+    error_message = "Jenkins reaches the private EKS endpoint on 443, from its own security group only"
+  }
 }
 
 run "cpu_alarm_to_lambda_incident_recorder" {

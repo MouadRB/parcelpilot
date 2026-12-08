@@ -63,9 +63,12 @@ kubectl -n "$NS" describe hpa storefront | sed -n '/^Events:/,$p' >"$OUT/hpa-eve
 requests=$(jq -r '.metrics.http_reqs.count' "$OUT/hpa-k6-summary.json")
 failed=$(jq -r '.metrics.http_req_failed.value // .metrics.http_req_failed.rate' "$OUT/hpa-k6-summary.json")
 p95=$(jq -r '.metrics.http_req_duration["p(95)"]' "$OUT/hpa-k6-summary.json")
+server_p95=$(jq -r '.metrics.http_req_waiting["p(95)"]' "$OUT/hpa-k6-summary.json")
+received=$(jq -r '.metrics.data_received.rate' "$OUT/hpa-k6-summary.json")
 rps=$(jq -r '.metrics.http_reqs.rate' "$OUT/hpa-k6-summary.json")
 bold "Result"
-info "$(awk -v n="$requests" -v r="$rps" -v f="$failed" -v p="$p95" 'BEGIN {printf "requests %d (%.0f/s), failed %.2f%%, p95 %.0f ms", n, r, f * 100, p}')"
+info "$(awk -v n="$requests" -v r="$rps" -v f="$failed" -v p="$p95" -v sp="$server_p95" -v d="$received" \
+  'BEGIN {printf "requests %d (%.0f/s), failed %.2f%%, server time p95 %.0f ms, total p95 %.0f ms (client download %.1f Mbit/s)", n, r, f * 100, sp, p, d * 8 / 1e6}')"
 first_up=$(awk -F, -v m="$MIN" 'NR > 1 && $4 > m {print $2; exit}' "$timeline")
 info "replicas: min $MIN, peak $peak, after the load $final; first scale-up decided ${first_up:-?} s after the load started"
 info "timeline: $timeline"
@@ -73,5 +76,5 @@ grep -E "New size" "$OUT/hpa-events.txt" | sed 's/^ */   /' | tail -8
 pass=true
 ((peak > MIN)) && ok "scaled up under load ($MIN -> $peak)" || { bad "never scaled above $MIN"; pass=false; }
 [[ "$final" == "$MIN" ]] && ok "scaled back down to $MIN" || { bad "still $final replicas after 10 minutes"; pass=false; }
-((k6_status == 0)) && ok "k6 thresholds met (errors < 1%, home p95 < 2 s)" || { bad "k6 thresholds failed (exit $k6_status)"; pass=false; }
+((k6_status == 0)) && ok "k6 thresholds met (errors < 1%, home page server time p95 < 2 s)" || { bad "k6 thresholds failed (exit $k6_status)"; pass=false; }
 $pass && printf '\033[32mPASS\033[0m\n' || { printf '\033[31mFAIL\033[0m\n'; exit 1; }

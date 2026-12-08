@@ -106,3 +106,16 @@ resource "aws_eip_association" "jenkins" {
   allocation_id = aws_eip.jenkins[0].id
   instance_id   = aws_instance.jenkins[0].id
 }
+
+# Inside the VPC the EKS endpoint name resolves to its PRIVATE addresses (endpoint_private_access = true), and
+# the cluster security group only admits the nodes: without this rule kubectl from Jenkins times out (found on
+# the first lab run). Private path, opened to the Jenkins security group only, nothing to the internet.
+resource "aws_vpc_security_group_ingress_rule" "eks_api_from_jenkins" {
+  count                        = local.jenkins_count
+  security_group_id            = aws_eks_cluster.main.vpc_config[0].cluster_security_group_id
+  referenced_security_group_id = aws_security_group.jenkins[0].id
+  description                  = "Kubernetes API from Jenkins (private endpoint)"
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
+}
