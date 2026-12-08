@@ -6,7 +6,7 @@ terraform {
 
   # Remote state. The bucket name contains the account id, so it is passed at init time:
   #   terraform init -backend-config="bucket=parcelpilot-tfstate-<account id>"
-  # (scripts/infra.sh does it). The bucket and the lock table come from terraform/bootstrap.
+  # (scripts/infra.sh does it). The bucket and the lock table come from scripts/bootstrap-state.sh.
   backend "s3" {
     key            = "parcelpilot/infra.tfstate"
     region         = "us-east-1"

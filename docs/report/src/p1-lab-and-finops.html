@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Part 1 — Learner Lab, Identity and FinOps</title>
+  <link rel="stylesheet" href="report.css">
+  <style>
+    table { table-layout: fixed; break-inside: auto; }
+    tr { break-inside: avoid; }
+    td.mono { word-break: break-word; }
+  </style>
+</head>
+<body>
+  <h1>Part 1 — Learner Lab, Identity and FinOps</h1>
+
+  <h2>What was done</h2>
+  <p>
+    A Learner Lab session was started and its temporary AWS CLI credentials were placed in <code>~/.aws/credentials</code> on the
+    workstation (readable by the owner only, outside the repository; they expire with the session and are renewed at each start).
+    <code>aws sts get-caller-identity</code> confirmed the session identity: the <code>voclabs</code> role of the lab account, region
+    <code>us-east-1</code>.
+  </p>
+  <p>
+    <strong>LabRole.</strong> <code>aws iam get-role --role-name LabRole</code> confirmed the pre-created role that every AWS service of
+    the project uses, since the lab forbids creating IAM roles. Its trust policy accepts, among others, <code>eks.amazonaws.com</code>
+    (EKS control plane), <code>ec2.amazonaws.com</code> (worker nodes, Jenkins) and <code>lambda.amazonaws.com</code> (Part 9). Its
+    instance profile, needed to attach the role to the Jenkins EC2 instance in Part 7, is <code>LabInstanceProfile</code>.
+    <code>aws eks describe-cluster-versions</code> confirmed that Kubernetes 1.35 is the oldest version in standard support in this
+    account (1.30 to 1.34 are in extended support, billed six times more), the version chosen in Part 5.
+  </p>
+  <p>
+    <strong>Budget.</strong> A monthly cost budget <code>parcelpilot-monthly</code> of <strong>10 USD</strong> was created with AWS
+    Budgets, so the spending of the project is tracked against a fixed limit (0 USD spent at creation). Every resource of the project
+    carries the tag <code>Project=parcelpilot</code> so its cost can be isolated.
+  </p>
+  <p>
+    <strong>Terraform remote state.</strong> <code>scripts/bootstrap-state.sh</code> created the S3 bucket
+    <code>parcelpilot-tfstate-&lt;account&gt;</code> (versioning, AES-256 encryption, public access blocked, old versions deleted after
+    30 days) and the DynamoDB lock table <code>parcelpilot-tf-locks</code> (key <code>LockID</code>, on-demand). The first attempt used
+    Terraform and showed a Learner Lab restriction: an organisation policy denies <code>s3:GetBucketObjectLockConfiguration</code>,
+    which Terraform's S3 bucket resource reads after every creation. The script therefore uses the AWS CLI; it is idempotent (it creates
+    what is missing and re-applies the settings) and runs as stage 2 of the Terraform pipeline. The backend was then tested: Terraform
+    initialised against the bucket, took the lock and produced the Part 5 plan (35 resources to create).
+  </p>
+
+  <h2>Objects and tools</h2>
+  <table>
+    <thead><tr><th style="width:32%">Item</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">~/.aws/credentials · ~/.aws/config</td><td>Temporary session credentials (mode 600, never in Git) and default region <code>us-east-1</code>.</td></tr>
+      <tr><td>IAM role <code>LabRole</code></td><td>Pre-created role used by EKS, the nodes, Jenkins and Lambda; verified, not modified.</td></tr>
+      <tr><td>Instance profile <code>LabInstanceProfile</code></td><td>Attaches LabRole to an EC2 instance (Jenkins, Part 7).</td></tr>
+      <tr><td>Budget <code>parcelpilot-monthly</code></td><td>AWS Budgets, cost, 10 USD per month.</td></tr>
+      <tr><td>S3 bucket <code>parcelpilot-tfstate-&lt;account&gt;</code></td><td>Terraform state: versioned, encrypted, private, 30-day expiry of old versions.</td></tr>
+      <tr><td>DynamoDB table <code>parcelpilot-tf-locks</code></td><td>Terraform state lock, key <code>LockID</code> (String), on-demand.</td></tr>
+      <tr><td class="mono">scripts/bootstrap-state.sh</td><td>Creates or repairs the bucket and the lock table with the AWS CLI.</td></tr>
+      <tr><td class="mono">scripts/infra.sh plan</td><td>Pipeline stages 1–5 run against the account: preflight, remote state, init, quality gate, plan.</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>

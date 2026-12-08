@@ -27,7 +27,7 @@ stage_preflight() {
   IDENTITY=$(aws sts get-caller-identity --output json 2>/dev/null) ||
     fail "no valid AWS credentials: start the lab, copy AWS Details > AWS CLI into ~/.aws/credentials"
   ACCOUNT_ID=$(jq -r .Account <<<"$IDENTITY")
-  ok "identity $(jq -r .Arn <<<"$IDENTITY" | sed 's#.*:assumed-role/##') in account $ACCOUNT_ID, region $REGION"
+  ok "identity $(jq -r .Arn <<<"$IDENTITY" | sed 's#.*:assumed-role/##; s#/.*##') in account $ACCOUNT_ID, region $REGION"
   aws iam get-role --role-name LabRole --query Role.Arn --output text >/dev/null || fail "LabRole not found"
   ok "LabRole exists (control plane, nodes and pods run as LabRole)"
   ./scripts/check-secrets.sh >/dev/null || fail "secret scan failed: run ./scripts/check-secrets.sh"
@@ -36,15 +36,8 @@ stage_preflight() {
 }
 
 stage_remote_state() {
-  bold "2. Remote state: S3 bucket + DynamoDB lock table (terraform/bootstrap)"
-  if aws s3api head-bucket --bucket "$STATE_BUCKET" 2>/dev/null &&
-     aws dynamodb describe-table --table-name parcelpilot-tf-locks >/dev/null 2>&1; then
-    ok "already present: s3://$STATE_BUCKET, parcelpilot-tf-locks"
-  else
-    terraform -chdir="$TF_DIR/bootstrap" init -upgrade=false >/dev/null
-    terraform -chdir="$TF_DIR/bootstrap" apply -auto-approve -var "region=$REGION"
-    ok "created s3://$STATE_BUCKET (versioned, encrypted, private) and parcelpilot-tf-locks"
-  fi
+  bold "2. Remote state: S3 bucket + DynamoDB lock table (scripts/bootstrap-state.sh)"
+  ./scripts/bootstrap-state.sh
 }
 
 stage_init() {

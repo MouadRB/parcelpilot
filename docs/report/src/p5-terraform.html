@@ -26,9 +26,8 @@
   <h2>What was done</h2>
   <p>
     The whole AWS side of ParcelPilot is described in <strong>Terraform</strong> (1.17, AWS provider pinned to 6.74.0) so that a Learner
-    Lab session can build it from nothing and destroy it completely. The code is split in two stacks: <code>terraform/bootstrap</code>
-    creates the remote state storage (S3 bucket <code>parcelpilot-tfstate-&lt;account&gt;</code> and DynamoDB lock table
-    <code>parcelpilot-tf-locks</code>), and <code>terraform/</code> creates the platform: <strong>35 resources</strong> — the network, the image
+    Lab session can build it from nothing and destroy it completely. The state is kept in an S3 bucket (<code>parcelpilot-tfstate-&lt;account&gt;</code>) locked by the DynamoDB table
+    <code>parcelpilot-tf-locks</code>, both created in Part 1 by <code>scripts/bootstrap-state.sh</code>; <code>terraform/</code> creates the platform: <strong>35 resources</strong> — the network, the image
     registry, the DynamoDB tables and the EKS cluster <code>eks-parcelpilot</code> with two t3.medium nodes. Learner Lab rules shaped the
     design: no IAM role is created (control plane, nodes and pods use the existing <strong>LabRole</strong>), no NAT gateway, and no AWS key
     anywhere in Git.
@@ -41,10 +40,10 @@
         so the peak (36 pods) fits on two nodes.</li>
     <li><strong>Pods use LabRole without keys.</strong> The node launch template enforces IMDSv2 with two network hops, so the cart-service
         (DynamoDB) and the EBS CSI driver (volumes) can read the node's LabRole credentials.</li>
-    <li><strong>Verified offline.</strong> <code>terraform validate</code> passes for both stacks, and five <code>terraform test</code> runs check
+    <li><strong>Verified.</strong> <code>terraform validate</code> passes, and five <code>terraform test</code> runs check
         the plan against a mocked AWS provider (network without NAT, LabRole everywhere, 2 × t3.medium, prefix delegation and 110 pods,
         9 registries, the two tables, rejection of an invalid node count). A deliberate change (prefix delegation off) makes them fail.
-        The first real apply happens in the first Learner Lab session.</li>
+        In the Learner Lab, stages 1–5 of the pipeline then ran against the real account: S3 backend and lock working, plan of 35 resources to create.</li>
   </ul>
 
   <h2>The Terraform pipeline</h2>
@@ -67,11 +66,12 @@
         repository secret scan. <span class="why">Why: Learner Lab credentials expire with every session (about 4 hours); a stale session
         must fail in one second with a clear message, not halfway through creating a cluster. The account id read here also names
         the state bucket, and the secret scan guarantees that no key is ever pushed while working on the infrastructure.</span></li>
-    <li><strong>Remote state.</strong> Creates the S3 bucket (versioned, encrypted, private) and the DynamoDB lock table with
-        <code>terraform/bootstrap</code>, or skips if they exist. <span class="why">Why: the state is the only record of what Terraform
+    <li><strong>Remote state.</strong> Runs <code>scripts/bootstrap-state.sh</code>, which creates or repairs the S3 bucket (versioned,
+        encrypted, private) and the DynamoDB lock table. <span class="why">Why: the state is the only record of what Terraform
         created; on a laptop it can be lost, and without it nothing can be destroyed cleanly. In S3 it is shared with Jenkins (Part 7),
-        versioned for rollback, and the lock stops two runs from changing the infrastructure at the same time. It is a separate stack
-        because a backend cannot store its own state in a bucket that does not exist yet.</span></li>
+        versioned for rollback, and the lock stops two runs from changing the infrastructure at the same time. It uses the AWS CLI
+        because a backend cannot keep its own state in a bucket that does not exist yet, and because the Learner Lab blocks a
+        permission that Terraform's S3 bucket resource needs.</span></li>
     <li><strong>Init.</strong> Downloads the providers at the exact versions of <code>.terraform.lock.hcl</code> and connects the S3 backend
         (the bucket name is passed at init time because it contains the account id). <span class="why">Why: the lock file makes every
         machine use the same provider build; the backend must be configured before Terraform can read the current state.</span></li>
@@ -116,8 +116,8 @@
   <table>
     <thead><tr><th style="width:30%">Resource</th><th style="width:22%">Name</th><th>Description</th></tr></thead>
     <tbody>
-      <tr><td>S3 bucket (bootstrap)</td><td class="mono">parcelpilot-tfstate-&lt;account&gt;</td><td>Terraform state: versioned, AES-256, public access blocked, old versions expire after 30 days.</td></tr>
-      <tr><td>DynamoDB table (bootstrap)</td><td class="mono">parcelpilot-tf-locks</td><td>State lock (key <code>LockID</code>), together with the S3 native lock file.</td></tr>
+      <tr><td>S3 bucket (Part 1)</td><td class="mono">parcelpilot-tfstate-&lt;account&gt;</td><td>Terraform state: versioned, AES-256, public access blocked, old versions expire after 30 days.</td></tr>
+      <tr><td>DynamoDB table (Part 1)</td><td class="mono">parcelpilot-tf-locks</td><td>State lock (key <code>LockID</code>), together with the S3 native lock file.</td></tr>
       <tr><td>VPC + internet gateway</td><td class="mono">parcelpilot-vpc</td><td>10.0.0.0/16, DNS enabled, internet access without a NAT gateway.</td></tr>
       <tr><td>2 subnets + route table</td><td class="mono">parcelpilot-public-*</td><td>10.0.1.0/24 (us-east-1a), 10.0.2.0/24 (us-east-1b), public IPs, tagged for load balancers.</td></tr>
       <tr><td>ECR repositories ×9 + lifecycle policies</td><td class="mono">parcelpilot/&lt;service&gt;</td><td>8 services and the storefront; scan on push, last 10 images kept, deleted with their images on destroy.</td></tr>
@@ -133,7 +133,7 @@
   <table>
     <thead><tr><th style="width:30%">File</th><th>Description</th></tr></thead>
     <tbody>
-      <tr><td class="mono">terraform/bootstrap/main.tf</td><td>State bucket and lock table (local state, run once per account).</td></tr>
+      <tr><td class="mono">scripts/bootstrap-state.sh</td><td>State bucket and lock table (AWS CLI, idempotent, Part 1).</td></tr>
       <tr><td class="mono">terraform/versions.tf</td><td>Terraform and provider versions, S3 backend, default tags (Project, ManagedBy, Environment), LabRole lookup.</td></tr>
       <tr><td class="mono">terraform/network.tf · ecr.tf · dynamodb.tf</td><td>Network, registries and tables.</td></tr>
       <tr><td class="mono">terraform/eks.tf · addons.tf</td><td>Cluster, access entries, launch template, node group, add-ons.</td></tr>
