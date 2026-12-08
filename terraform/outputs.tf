@@ -47,3 +47,20 @@ output "jenkins_webhook_url" {
   description = "Payload URL of the GitHub push webhook (./scripts/jenkins.sh webhook creates it)"
   value       = var.jenkins_enabled ? "http://${aws_eip.jenkins[0].public_ip}:8080/github-webhook/" : null
 }
+
+output "incidents_bucket" {
+  description = "S3 archive of incident reports (created by scripts/bootstrap-state.sh, kept between sessions)"
+  value       = local.incidents_bucket
+}
+
+output "node_cpu_alarm" {
+  value = aws_cloudwatch_metric_alarm.node_cpu_high.alarm_name
+}
+
+output "incident_recorder_function" {
+  value = aws_lambda_function.incident_recorder.function_name
+}
+
+output "alarm_topic_arn" {
+  value = aws_sns_topic.alarms.arn
+}

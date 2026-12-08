@@ -47,3 +47,16 @@ git commit … && git push              # the pipeline starts by itself
 Inside the cluster Jenkins is not LabRole: EKS already maps LabRole to the worker nodes, and an IAM principal
 can only have one access entry. The pipeline uses the `jenkins-deployer` ServiceAccount
 (`k8s/ci/jenkins-deployer.yaml`), which may only update the Deployments of the `retail` namespace.
+
+## Incident recording (Part 9)
+
+`serverless.tf`: CloudWatch alarm on the average CPU of the node group (> 75% for 3 one-minute points;
+detailed monitoring is on in the launch template) → SNS topic `parcelpilot-alarms` → Lambda
+`parcelpilot-incident-recorder` (LabRole) → DynamoDB `parcelpilot-incidents` + S3
+`parcelpilot-incidents-<account>`. Details and tests: `lambda/README.md`. Session tests:
+
+```bash
+./scripts/incidents.sh force     # forced ALARM → one incident in DynamoDB + one JSON report in S3
+./scripts/incidents.sh stress    # real load on both nodes → alarm after about 3-5 minutes → incident
+./scripts/incidents.sh stress-stop && ./scripts/incidents.sh history
+```

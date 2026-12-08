@@ -117,6 +117,13 @@ stage_verify() {
   done
   ok "DynamoDB tables ACTIVE: $(tf output -raw carts_table), $(tf output -raw incidents_table)"
   ok "ECR repositories: $(aws ecr describe-repositories --query 'length(repositories[?starts_with(repositoryName, `parcelpilot/`)])')"
+  local fn
+  fn=$(tf output -raw incident_recorder_function)
+  [[ "$(aws lambda get-function --function-name "$fn" --query Configuration.State --output text)" == Active ]] || fail "Lambda $fn not Active"
+  [[ "$(aws sns list-subscriptions-by-topic --topic-arn "$(tf output -raw alarm_topic_arn)" \
+    --query 'length(Subscriptions[?Protocol==`lambda`])')" == 1 ]] || fail "SNS topic not subscribed by $fn"
+  aws s3api head-bucket --bucket "$(tf output -raw incidents_bucket)" >/dev/null 2>&1 || fail "bucket $(tf output -raw incidents_bucket) missing (scripts/bootstrap-state.sh)"
+  ok "alarm $(tf output -raw node_cpu_alarm) -> SNS -> Lambda $fn (Active) -> $(tf output -raw incidents_table) + s3://$(tf output -raw incidents_bucket)"
   local jenkins
   jenkins=$(tf output -raw jenkins_url 2>/dev/null || true)
   if [[ -n "$jenkins" && "$jenkins" != null ]]; then
@@ -135,7 +142,7 @@ stage_down() {
       while read -r ns name; do kubectl -n "$ns" delete svc "$name" --wait=true; done
     # deleting the namespaces removes the pods first, then their volume claims (a claim in use by a
     # pod cannot be deleted); the gp3 StorageClass has reclaimPolicy Delete, so the EBS volumes go too
-    kubectl delete namespace retail monitoring --ignore-not-found --wait=true --timeout=600s
+    kubectl delete namespace retail monitoring load-test --ignore-not-found --wait=true --timeout=600s
     ok "LoadBalancer Services, application namespaces and their EBS volumes deleted"
   fi
   tf destroy -auto-approve -lock-timeout=60s

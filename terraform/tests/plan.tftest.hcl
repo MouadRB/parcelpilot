@@ -16,6 +16,15 @@ mock_provider "aws" {
   mock_resource "aws_eip" {
     defaults = { id = "eipalloc-0123456789abcdef0", public_ip = "203.0.113.10" }
   }
+  mock_resource "aws_sns_topic" {
+    defaults = { arn = "arn:aws:sns:us-east-1:123456789012:parcelpilot-alarms" }
+  }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:123456789012:function:parcelpilot-incident-recorder" }
+  }
+  mock_resource "aws_eks_node_group" {
+    defaults = { resources = [{ autoscaling_groups = [{ name = "eks-workers-asg" }], remote_access_security_group_id = "" }] }
+  }
   mock_resource "aws_launch_template" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 1 }
   }
@@ -162,5 +171,43 @@ run "jenkins_server" {
   assert {
     condition     = !strcontains(aws_instance.jenkins[0].user_data, "AKIA") && strcontains(aws_instance.jenkins[0].user_data, "$${JENKINS_ADMIN_PASSWORD}")
     error_message = "no secret in user-data: the admin password is generated on the instance"
+  }
+}
+
+run "cpu_alarm_to_lambda_incident_recorder" {
+  command = apply # mocked providers: offline; apply so the alarm dimension (node group ASG) is known
+
+  assert {
+    condition = (aws_cloudwatch_metric_alarm.node_cpu_high.namespace == "AWS/EC2" &&
+      aws_cloudwatch_metric_alarm.node_cpu_high.metric_name == "CPUUtilization" &&
+      aws_cloudwatch_metric_alarm.node_cpu_high.threshold == 75 &&
+      aws_cloudwatch_metric_alarm.node_cpu_high.comparison_operator == "GreaterThanThreshold" &&
+    aws_cloudwatch_metric_alarm.node_cpu_high.dimensions["AutoScalingGroupName"] == "eks-workers-asg")
+    error_message = "the alarm watches the average CPU of the node group's Auto Scaling group, above 75%"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.node_cpu_high.period == 60 && one(aws_launch_template.workers.monitoring).enabled
+    error_message = "1-minute alarm periods need detailed monitoring on the nodes"
+  }
+  assert {
+    condition     = toset(aws_cloudwatch_metric_alarm.node_cpu_high.alarm_actions) == toset([aws_sns_topic.alarms.arn])
+    error_message = "the alarm publishes to the SNS topic"
+  }
+  assert {
+    condition     = aws_sns_topic_subscription.incident_recorder.protocol == "lambda" && aws_sns_topic_subscription.incident_recorder.endpoint == aws_lambda_function.incident_recorder.arn
+    error_message = "the topic invokes the Lambda"
+  }
+  assert {
+    condition     = aws_lambda_permission.sns_invoke.principal == "sns.amazonaws.com" && aws_lambda_permission.sns_invoke.source_arn == aws_sns_topic.alarms.arn
+    error_message = "only this SNS topic may invoke the function"
+  }
+  assert {
+    condition     = aws_lambda_function.incident_recorder.role == "arn:aws:iam::123456789012:role/LabRole" && startswith(aws_lambda_function.incident_recorder.runtime, "python3.")
+    error_message = "Python Lambda running as LabRole"
+  }
+  assert {
+    condition = (aws_lambda_function.incident_recorder.environment[0].variables["INCIDENTS_TABLE"] == "parcelpilot-incidents" &&
+    aws_lambda_function.incident_recorder.environment[0].variables["INCIDENTS_BUCKET"] == "parcelpilot-incidents-123456789012")
+    error_message = "the Lambda writes to the incidents table and the per-account archive bucket"
   }
 }

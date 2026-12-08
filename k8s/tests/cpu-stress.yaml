@@ -1,0 +1,46 @@
+# CPU load for the real test of the node CPU alarm (Part 9): one pod per node, each keeping 2 cores busy
+# (t3.medium = 2 vCPU), so the node group's average CPU goes to about 100% until the Job ends (12 minutes).
+#   ./scripts/incidents.sh stress      (applies this file and waits for the alarm)
+# The pods request almost nothing, so they never block an application pod from being scheduled, and their
+# CPU share is tiny: under contention the application keeps priority.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: load-test
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cpu-stress
+  namespace: load-test
+spec:
+  parallelism: 2
+  completions: 2
+  activeDeadlineSeconds: 720       # stops by itself, even if nobody deletes it
+  ttlSecondsAfterFinished: 300
+  backoffLimit: 0
+  template:
+    metadata:
+      labels: { app: cpu-stress }
+    spec:
+      restartPolicy: Never
+      affinity:
+        podAntiAffinity:           # one pod per node: both nodes count in the Auto Scaling group average
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: { matchLabels: { app: cpu-stress } }
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: burn
+          image: busybox:1.37
+          command: ["sh", "-c", "for i in 1 2; do (while :; do :; done) & done; wait"]
+          resources:
+            requests: { cpu: 10m, memory: 8Mi }
+            limits: { memory: 32Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

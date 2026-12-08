@@ -43,3 +43,9 @@ k8s/overlays/*/secrets.env
 .kubeconfig-deployer
 trivy-reports/
 reports/
+# Lambda zip built by terraform (archive_file)
+terraform/.build/
+# Python
+__pycache__/
+*.pyc
+.venv/

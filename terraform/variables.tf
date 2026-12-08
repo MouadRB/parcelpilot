@@ -101,3 +101,14 @@ variable "jenkins_allowed_cidrs" {
   type        = list(string)
   default     = []
 }
+
+# ---- Incident recording (Part 9) ----
+variable "node_cpu_alarm_threshold" {
+  description = "Average CPU (%) of the worker nodes above which the CloudWatch alarm records an incident"
+  type        = number
+  default     = 75
+  validation {
+    condition     = var.node_cpu_alarm_threshold > 0 && var.node_cpu_alarm_threshold < 100
+    error_message = "a percentage between 0 and 100"
+  }
+}

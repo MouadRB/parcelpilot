@@ -23,10 +23,14 @@ row "ECR repositories parcelpilot/*" "$(aws ecr describe-repositories --query 'r
 row "DynamoDB tables (app)" "$(aws dynamodb list-tables --query 'TableNames[?starts_with(@, `parcelpilot-`) && @ != `parcelpilot-tf-locks`]' --output text)"
 row "Lambda functions parcelpilot*" "$(aws lambda list-functions --query 'Functions[?starts_with(FunctionName, `parcelpilot`)].FunctionName' --output text)"
 row "SSM parameters /parcelpilot/*" "$(aws ssm describe-parameters --parameter-filters Key=Name,Option=BeginsWith,Values=/parcelpilot/ --query 'Parameters[].Name' --output text)"
+row "SNS topics parcelpilot*" "$(aws sns list-topics --query 'Topics[?contains(TopicArn, `:parcelpilot`)].TopicArn' --output text)"
+row "Log groups /aws/lambda/parcelpilot*" "$(aws logs describe-log-groups --log-group-name-prefix /aws/lambda/parcelpilot --query 'logGroups[].logGroupName' --output text)"
 row "CloudWatch alarms parcelpilot*" "$(aws cloudwatch describe-alarms --alarm-name-prefix parcelpilot --query 'MetricAlarms[].AlarmName' --output text)"
 printf '\033[1m== Kept on purpose ==\033[0m\n'
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 aws s3api head-bucket --bucket "parcelpilot-tfstate-$ACCOUNT_ID" >/dev/null 2>&1 && echo "   S3 parcelpilot-tfstate-$ACCOUNT_ID (Terraform state, a few KB)"
+aws s3api head-bucket --bucket "parcelpilot-incidents-$ACCOUNT_ID" >/dev/null 2>&1 &&
+  echo "   S3 parcelpilot-incidents-$ACCOUNT_ID (incident archive, $(aws s3 ls "s3://parcelpilot-incidents-$ACCOUNT_ID" --recursive | wc -l) reports)"
 aws dynamodb describe-table --table-name parcelpilot-tf-locks >/dev/null 2>&1 && echo "   DynamoDB parcelpilot-tf-locks (on-demand: no cost while idle)"
 aws budgets describe-budget --account-id "$ACCOUNT_ID" --budget-name parcelpilot-monthly \
   --query 'Budget.[BudgetLimit.Amount,CalculatedSpend.ActualSpend.Amount]' --output text 2>/dev/null |

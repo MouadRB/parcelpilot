@@ -59,6 +59,12 @@ resource "aws_launch_template" "workers" {
     http_put_response_hop_limit = 2
   }
 
+  # 1-minute EC2 metrics (CloudWatch alarm of Part 9 reacts in about 3 minutes instead of 15): about
+  # 0.003 USD per node-hour
+  monitoring {
+    enabled = true
+  }
+
   block_device_mappings {
     device_name = "/dev/xvda"
     ebs {
