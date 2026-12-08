@@ -1,0 +1,20 @@
+# Scheduling priorities: when the 2 nodes are full, Kubernetes evicts lower-priority pods first.
+# Data (PostgreSQL, RabbitMQ) > application (services, gateway, storefront) > anything else
+# (e.g. the monitoring stack, priority 0), so monitoring never pushes the database out.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: parcelpilot-data
+  labels: { tier: config }
+value: 1000
+preemptionPolicy: PreemptLowerPriority
+description: ParcelPilot data stores (PostgreSQL, RabbitMQ)
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: parcelpilot-app
+  labels: { tier: config }
+value: 500
+preemptionPolicy: PreemptLowerPriority
+description: ParcelPilot microservices, API gateway and storefront

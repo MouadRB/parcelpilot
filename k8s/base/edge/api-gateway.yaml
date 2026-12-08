@@ -365,6 +365,14 @@ spec:
     metadata:
       labels: { app: api-gateway, tier: edge }
     spec:
+      priorityClassName: parcelpilot-app
+      # spread the replicas over the nodes: losing one node never takes all of them
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: api-gateway }
       terminationGracePeriodSeconds: 30
       containers:
         - name: nginx

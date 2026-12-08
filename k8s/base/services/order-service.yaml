@@ -22,6 +22,14 @@ spec:
         prometheus.io/port: "3003"
         prometheus.io/path: /metrics
     spec:
+      # spread the replicas over the nodes: losing one node never takes all of them
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: order-service }
+      priorityClassName: parcelpilot-app
       terminationGracePeriodSeconds: 30
       automountServiceAccountToken: false
       securityContext:

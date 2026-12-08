@@ -22,8 +22,13 @@ BOLD=$'\e[1m'; RESET=$'\e[0m'
 step() { printf '\n%s== %s ==%s\n' "$BOLD" "$1" "$RESET"; }
 for bin in docker kubectl kind jq openssl; do command -v "$bin" >/dev/null || { echo "missing tool: $bin (run: mise install)" >&2; exit 1; }; done
 
-step "1. Cluster (kind: 1 control plane + 2 workers)"
-kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME" || kind create cluster --config k8s/cluster/kind-config.yaml
+step "1. Cluster (kind: 1 control plane + 2 workers sized like EKS t3.medium nodes)"
+if ! kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
+  KIND_CONFIG=$(mktemp --suffix=.yaml)
+  scripts/k8s-kind-config.sh >"$KIND_CONFIG"
+  kind create cluster --config "$KIND_CONFIG"
+  rm -f "$KIND_CONFIG"
+fi
 kubectl config use-context "kind-$CLUSTER_NAME" >/dev/null
 kubectl get nodes -o wide | sed 's/^/   /'
 

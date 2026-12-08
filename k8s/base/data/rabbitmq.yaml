@@ -27,6 +27,7 @@ spec:
     metadata:
       labels: { app: rabbitmq, tier: data }
     spec:
+      priorityClassName: parcelpilot-data
       terminationGracePeriodSeconds: 30
       containers:
         - name: rabbitmq

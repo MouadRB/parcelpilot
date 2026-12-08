@@ -1,0 +1,31 @@
+# Keep at least one pod of each replicated workload running during voluntary disruptions
+# (node drain for an upgrade, node group scale-in): the platform stays reachable.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-service
+  labels: { tier: backend }
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: order-service }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api-gateway
+  labels: { tier: edge }
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: api-gateway }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: storefront
+  labels: { tier: edge }
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: storefront }

@@ -18,6 +18,14 @@ spec:
     metadata:
       labels: { app: storefront, tier: edge }
     spec:
+      priorityClassName: parcelpilot-app
+      # spread the replicas over the nodes: losing one node never takes all of them
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: storefront }
       terminationGracePeriodSeconds: 30
       automountServiceAccountToken: false
       securityContext:
@@ -37,7 +45,7 @@ spec:
             - { name: PORT, value: "3000" }
             - { name: HOSTNAME, value: "0.0.0.0" }
           resources:
-            requests: { cpu: 100m, memory: 192Mi }
+            requests: { cpu: 100m, memory: 128Mi } # measured ~55 MiB idle
             limits: { cpu: "1", memory: 512Mi }
           securityContext:
             allowPrivilegeEscalation: false

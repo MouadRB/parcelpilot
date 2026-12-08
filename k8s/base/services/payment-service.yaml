@@ -21,6 +21,7 @@ spec:
         prometheus.io/port: "3004"
         prometheus.io/path: /metrics
     spec:
+      priorityClassName: parcelpilot-app
       terminationGracePeriodSeconds: 30
       automountServiceAccountToken: false
       securityContext:

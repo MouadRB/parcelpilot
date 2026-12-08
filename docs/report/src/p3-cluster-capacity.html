@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Part 3 — Cluster Capacity</title>
+  <link rel="stylesheet" href="report.css">
+  <style>
+    table { table-layout: fixed; break-inside: auto; }
+    tr { break-inside: avoid; }
+    td.num, th.num { text-align: right; }
+    tr.total td { font-weight: 600; border-top: 1px solid var(--border-subtle); }
+    .bad { color: #e30000; font-weight: 500; }
+    .good { color: var(--status-success); font-weight: 500; }
+  </style>
+</head>
+<body>
+  <h1>Part 3 — Cluster Capacity</h1>
+
+  <h2>What was done</h2>
+  <p>
+    The mini-project runs ParcelPilot on an EKS node group of <strong>two t3.medium nodes</strong> (2 vCPU, 4 GiB each). Before using
+    the Learner Lab, the platform was sized and tested against exactly that budget. Each t3.medium worker offers the scheduler about
+    <strong>1930m CPU</strong> and <strong>3.4 GiB</strong> of memory (after the EKS kubelet reservations) and accepts at most
+    <strong>17 pods</strong>: with the default Amazon VPC CNI every pod takes a real VPC IP address, and a t3.medium has 3 network
+    interfaces of 6 addresses (3 × (6 − 1) + 2 = 17).
+  </p>
+  <p>
+    <strong>Measurement.</strong> Real usage was measured on the running cluster (<code>kubectl top</code>): the Node.js services use
+    50–76 MiB and a few millicores at rest, the storefront about 55 MiB, the NGINX gateway 4 MiB, RabbitMQ 146 MiB. The storefront
+    memory request was lowered from 192 to 128 MiB accordingly; the other requests already had a comfortable margin.
+  </p>
+  <p>
+    <strong>Manifest changes.</strong> Two PriorityClasses were added so that, if the nodes are full, Kubernetes evicts the least
+    important pods first: data stores (1000) above the application (500) above everything else, such as the monitoring stack (0).
+    PodDisruptionBudgets keep at least one order-service, gateway and storefront pod running during node maintenance, and topology
+    spread constraints place the replicas of these three workloads on different nodes, so losing a node never removes all of them.
+  </p>
+  <p>
+    <strong>Rehearsal cluster sized like EKS.</strong> <code>scripts/k8s-kind-config.sh</code> now creates the kind cluster with kubelets
+    that expose exactly the t3.medium budget (17 pods, 1930m CPU, ~3.4 GiB per node); the rest of the laptop's resources is declared
+    reserved. <code>scripts/k8s-capacity.sh</code> reports pods, CPU and memory per worker and reproduces the <strong>peak</strong>
+    expected on EKS: ParcelPilot, the AWS system pods that kind does not run (EBS CSI driver, CoreDNS on the workers), the monitoring
+    stack of Part 8, the storefront autoscaled to its maximum of 5 replicas, and a rolling update in progress. Simulated components
+    are tiny <code>pause</code> containers carrying the CPU and memory requests of the real ones.
+  </p>
+  <p>
+    <strong>Result.</strong> At the peak the two nodes reached <span class="bad">17/17 pods</span> while CPU and memory were only about
+    60 % reserved: the pod limit, not the hardware, is what runs out. Thanks to the priorities the two pods left waiting were monitoring
+    pods; every ParcelPilot pod and the rolling update were scheduled. With the VPC CNI <strong>prefix delegation</strong> mode, each
+    network-interface slot receives a block of 16 addresses and the limit becomes 110 pods per node: the same peak then fits with
+    <span class="good">no pod waiting</span>, at about 61 % CPU and 59 % memory per node. Prefix delegation is therefore enabled on
+    the VPC CNI add-on in the Terraform of Part 5. The fallback, if it cannot be used in the Learner Lab, is a third t3.medium node
+    (the node group already allows up to 3).
+  </p>
+
+  <h2>Pod budget at the peak (2 × t3.medium)</h2>
+  <table>
+    <thead><tr><th style="width:36%">Group</th><th>Pods</th><th class="num" style="width:9%">Count</th></tr></thead>
+    <tbody>
+      <tr><td>EKS system pods</td><td>aws-node, kube-proxy and EBS CSI node per node (3 × 2); CoreDNS ×2; EBS CSI controller ×2; metrics-server</td><td class="num">11</td></tr>
+      <tr><td>ParcelPilot</td><td>8 services (order-service ×2), API gateway ×2, storefront ×2, PostgreSQL, RabbitMQ</td><td class="num">15</td></tr>
+      <tr><td>Monitoring (Part 8)</td><td>Prometheus, Grafana, Prometheus operator, kube-state-metrics, node-exporter ×2 (Alertmanager disabled)</td><td class="num">6</td></tr>
+      <tr><td>Storefront autoscaling</td><td>HPA from 2 to its maximum of 5 replicas</td><td class="num">+3</td></tr>
+      <tr><td>Rolling update</td><td>one extra pod while a Deployment is updated (maxSurge 1)</td><td class="num">+1</td></tr>
+      <tr class="total"><td>Peak demand</td><td>pod slots: 34 with the default VPC CNI, 220 with prefix delegation</td><td class="num">36</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Measured scenarios (kind cluster sized like EKS)</h2>
+  <table>
+    <thead><tr><th style="width:34%">Scenario</th><th class="num">Pods per worker</th><th class="num">CPU requested</th><th class="num">Memory requested</th><th style="width:18%">Waiting pods</th></tr></thead>
+    <tbody>
+      <tr><td>Baseline: ParcelPilot only</td><td class="num">10/17 · 11/17</td><td class="num">36 % · 36 %</td><td class="num">33 % · 37 %</td><td class="good">none</td></tr>
+      <tr><td>Peak, default VPC CNI (17 pods/node)</td><td class="num">17/17 · 17/17</td><td class="num">63 % · 57 %</td><td class="num">61 % · 54 %</td><td class="bad">2 (monitoring)</td></tr>
+      <tr><td>Peak, prefix delegation (110 pods/node)</td><td class="num">17/110 · 19/110</td><td class="num">63 % · 59 %</td><td class="num">61 % · 57 %</td><td class="good">none</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Changes and tools</h2>
+  <table>
+    <thead><tr><th style="width:30%">Item</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">PriorityClass parcelpilot-data (1000)</td><td>PostgreSQL and RabbitMQ: scheduled first, evicted last.</td></tr>
+      <tr><td class="mono">PriorityClass parcelpilot-app (500)</td><td>The 8 services, the API gateway and the storefront: above monitoring (0).</td></tr>
+      <tr><td class="mono">PodDisruptionBudget ×3</td><td>At least one pod of order-service, api-gateway and storefront during node drains.</td></tr>
+      <tr><td class="mono">topologySpreadConstraints</td><td>Replicas of order-service, api-gateway and storefront spread over the nodes.</td></tr>
+      <tr><td class="mono">Storefront requests</td><td>Memory request 192 → 128 MiB, based on the measured ~55 MiB.</td></tr>
+      <tr><td class="mono">scripts/k8s-kind-config.sh</td><td>Generates the kind configuration with t3.medium-sized kubelets (17 pods, 1930m CPU, ~3.4 GiB).</td></tr>
+      <tr><td class="mono">scripts/k8s-capacity.sh</td><td><code>report</code> (pods/CPU/memory per worker), <code>peak</code> (EKS peak simulation), <code>cleanup</code>, <code>max-pods N</code> (17 or 110).</td></tr>
+      <tr><td class="mono">VPC CNI prefix delegation</td><td>Decision for Part 5: <code>ENABLE_PREFIX_DELEGATION=true</code> on the vpc-cni add-on (110 pods per node); fallback: 3 nodes.</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>
