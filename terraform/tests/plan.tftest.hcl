@@ -172,6 +172,11 @@ run "jenkins_server" {
     condition     = !strcontains(aws_instance.jenkins[0].user_data, "AKIA") && strcontains(aws_instance.jenkins[0].user_data, "$${JENKINS_ADMIN_PASSWORD}")
     error_message = "no secret in user-data: the admin password is generated on the instance"
   }
+  assert {
+    # the secret block runs with xtrace off: set -x would print the generated values to the console output
+    condition     = length(regexall("set \\+x[\\s\\S]*ADMIN_PASSWORD=\\$\\(openssl[\\s\\S]*put-parameter[\\s\\S]*secrets.env[\\s\\S]*\\nset -x\\n", aws_instance.jenkins[0].user_data)) == 1
+    error_message = "tracing must be off while the secrets are generated and stored"
+  }
 }
 
 run "cpu_alarm_to_lambda_incident_recorder" {
