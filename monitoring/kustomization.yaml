@@ -1,0 +1,22 @@
+# ParcelPilot monitoring objects (applied by scripts/monitoring.sh after the Helm chart).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+resources:
+  - servicemonitors.yaml
+  - prometheusrule.yaml
+generatorOptions:
+  disableNameSuffixHash: true
+  labels: { grafana_dashboard: "1" }
+  annotations: { grafana_folder: ParcelPilot }
+configMapGenerator:
+  - name: dashboard-system-overview
+    files: [dashboards/1-system-overview.json]
+  - name: dashboard-per-service
+    files: [dashboards/2-per-service.json]
+  - name: dashboard-resilience
+    files: [dashboards/3-resilience.json]
+  - name: dashboard-business
+    files: [dashboards/4-business.json]
+  - name: dashboard-kubernetes
+    files: [dashboards/5-kubernetes.json]

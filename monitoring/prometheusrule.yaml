@@ -1,0 +1,71 @@
+# ParcelPilot alert and recording rules, evaluated by Prometheus (Alertmanager is disabled:
+# alerts are visible on the Prometheus "Alerts" page and with the ALERTS metric).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: parcelpilot-rules
+  namespace: monitoring
+  labels: { app.kubernetes.io/part-of: parcelpilot }
+spec:
+  groups:
+    - name: parcelpilot.kubernetes
+      rules:
+        # the alert of the mini-project, tested with scripts/monitoring.sh test-alert
+        - alert: PodCrashLooping
+          # max_over_time: between two restarts the container briefly leaves CrashLoopBackOff, which
+          # would reset the "for" timer; "and kube_pod_info" resolves the alert as soon as the pod is gone
+          expr: |
+            max by (namespace, pod, container) (
+              max_over_time(kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"}[5m])
+            ) >= 1
+            and on (namespace, pod) kube_pod_info
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} is crash looping"
+            description: "Container {{ $labels.container }} keeps exiting and Kubernetes keeps restarting it (CrashLoopBackOff)."
+        - alert: DeploymentReplicasMismatch
+          expr: kube_deployment_spec_replicas{namespace="retail"} != kube_deployment_status_replicas_available{namespace="retail"}
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.deployment }} runs fewer replicas than requested"
+
+    # the application alerts of the Docker Compose stack (observability/prometheus/alerts.yml)
+    - name: parcelpilot.application
+      rules:
+        - record: service:up
+          # 1 when Prometheus scrapes the service; used by the dashboards' service status panels
+          # one series per service (order-service runs 2 pods: max, i.e. UP if at least one pod answers)
+          expr: label_replace(max by (namespace, job) (up{namespace="retail", job=~".+-service"}), "service", "$1", "job", "(.+)")
+        - alert: ServiceDown
+          expr: max by (service) (service:up) == 0
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            summary: "{{ $labels.service }} does not answer Prometheus"
+        - alert: HighErrorRate
+          expr: |
+            100 * sum by (service) (rate(http_requests_total{status=~"5.."}[5m]))
+              / clamp_min(sum by (service) (rate(http_requests_total[5m])), 1e-9) > 5
+          for: 2m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.service }}: more than 5 % of requests fail"
+        - alert: SlowResponseTime
+          expr: histogram_quantile(0.95, sum by (service, le) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.service }}: p95 latency above 1 s"
+        - alert: CircuitBreakerOpen
+          expr: circuit_breaker_state == 1
+          for: 1m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.service }}: circuit breaker {{ $labels.breaker }} is open"
+        - alert: OutboxMessagesParked
+          expr: increase(outbox_messages_parked_total[15m]) > 0
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.service }}: outbox messages parked after repeated failures"

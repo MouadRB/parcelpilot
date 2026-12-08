@@ -1,0 +1,17 @@
+# Prometheus scrapes /metrics of the 8 ParcelPilot microservices (every Service labelled
+# tier=backend in the retail namespace, port "http"). The job label is the Service name.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: parcelpilot-services
+  namespace: monitoring
+  labels: { app.kubernetes.io/part-of: parcelpilot }
+spec:
+  namespaceSelector:
+    matchNames: [retail]
+  selector:
+    matchLabels: { tier: backend }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s

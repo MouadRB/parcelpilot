@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Part 8 — Monitoring with Prometheus and Grafana</title>
+  <link rel="stylesheet" href="report.css">
+  <style>
+    table { table-layout: fixed; break-inside: auto; }
+    tr { break-inside: avoid; }
+    td.mono { word-break: break-word; }
+    .good { color: var(--status-success); font-weight: 500; }
+    figure { margin: 8px 0 10px; break-inside: avoid; }
+    figure img { width: 100%; border-radius: 6px; border: 1px solid var(--border-subtle); }
+    figcaption { font-size: 8pt; color: var(--text-secondary); margin-top: 3px; }
+    pre.log { font-family: "Geist Mono", monospace; font-size: 7.4pt; background: var(--bg-secondary); border-radius: 6px; padding: 6px 8px; margin: 6px 0; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Part 8 — Monitoring with Prometheus and Grafana</h1>
+
+  <h2>What was done</h2>
+  <p>
+    The <strong>kube-prometheus-stack</strong> Helm chart (version 93.10.0, release <code>monitoring</code>) was installed in the
+    <code>monitoring</code> namespace of the EKS cluster by <code>scripts/monitoring.sh install</code>. It runs six pods: Prometheus,
+    Grafana, the Prometheus operator, kube-state-metrics and one node-exporter per node. Settings in <code>monitoring/values.yaml</code>:
+  </p>
+  <ul>
+    <li><strong>Persistent storage on EBS gp3.</strong> Prometheus keeps 3 days of metrics on a 5 GiB volume, Grafana its database on a
+        2 GiB volume (both encrypted gp3). Grafana uses the <em>Recreate</em> strategy because an EBS volume attaches to one node at a time.</li>
+    <li><strong>Sized for two t3.medium nodes.</strong> Alertmanager is disabled (Part 3 pod budget; alerts are evaluated and shown by
+        Prometheus), and so are the scrapes of the control-plane components that EKS manages and hides (controller manager, scheduler,
+        etcd, kube-proxy metrics), which would otherwise stay DOWN and raise false alerts. Every component has requests and limits.</li>
+    <li><strong>No public access, no stored password.</strong> Grafana and Prometheus are reached only with <code>kubectl port-forward</code>;
+        the Grafana admin password is random, in a Kubernetes Secret created by the script.</li>
+  </ul>
+  <p>
+    <strong>ParcelPilot objects</strong> (<code>kubectl apply -k monitoring</code>): a <strong>ServiceMonitor</strong> makes Prometheus scrape
+    <code>/metrics</code> of the eight microservices — all 33 targets of the cluster are UP; the payment-service NetworkPolicy was extended to
+    admit Prometheus from the <code>monitoring</code> namespace. A <strong>PrometheusRule</strong> adds the <code>PodCrashLooping</code> alert, a
+    replica-mismatch alert, the application alerts of the Docker Compose stack (error rate, latency, circuit breaker, outbox) and a
+    <code>service:up</code> recording rule. The <strong>five ParcelPilot dashboards</strong> (system overview, per service, resilience, business,
+    Kubernetes) are loaded as ConfigMaps into a <em>ParcelPilot</em> folder, next to the 24 Kubernetes dashboards shipped with the chart;
+    <em>Kubernetes / Compute Resources / Cluster</em> was exported to <code>monitoring/dashboards/</code> as JSON.
+  </p>
+
+  <h2>Alert test: PodCrashLooping</h2>
+  <p>
+    <code>scripts/monitoring.sh test-alert</code> starts a pod whose container exits immediately, waits for the alert to fire, deletes the
+    pod and waits for the alert to resolve. The first version of the rule (<code>waiting_reason == CrashLoopBackOff</code> for 1 minute)
+    fired only after 505 s: between two restarts the container briefly leaves CrashLoopBackOff, which reset the one-minute timer. The rule
+    now takes the maximum over the last 5 minutes, and is joined with <code>kube_pod_info</code> so that it resolves as soon as the pod is gone:
+  </p>
+  <pre class="log">max by (namespace, pod, container) (max_over_time(kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"}[5m])) &gt;= 1
+  and on (namespace, pod) kube_pod_info          for: 1m   severity: critical</pre>
+  <pre class="log">✔ pod retail/crasher started (exits immediately, Kubernetes restarts it)
+  16s pending · 33s pending · 49s pending · 66s pending · 83s firing
+✔ PodCrashLooping FIRING after 84 s
+✔ pod deleted, alert RESOLVED after 33 s</pre>
+  <p>
+    <strong>Persistence check.</strong> A folder created in Grafana was still there after the Grafana pod was deleted and recreated on its
+    gp3 volume. Two chart alerts stay active on purpose: <em>Watchdog</em> (always firing, proves that alerting works) and
+    <em>KubeCPUOvercommit / KubeMemoryOvercommit</em>, a true observation: if one of the two nodes failed, the other could not hold all the
+    requested CPU and memory.
+  </p>
+
+  <figure>
+    <img src="img/p8-grafana-overview.png" alt="ParcelPilot system overview dashboard">
+    <figcaption>ParcelPilot — System Overview on EKS: traffic, 0 % errors, latency, 8 healthy services.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/p8-grafana-kubernetes.png" alt="Kubernetes compute resources dashboard">
+    <figcaption>Kubernetes / Compute Resources / Cluster (exported dashboard): CPU and memory per namespace on the two t3.medium nodes.</figcaption>
+  </figure>
+
+  <h2>Objects and tools</h2>
+  <table>
+    <thead><tr><th style="width:36%">Item</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>Helm release <code>monitoring</code></td><td>kube-prometheus-stack 93.10.0: Prometheus, Grafana, operator, kube-state-metrics, node-exporter ×2.</td></tr>
+      <tr><td>PVCs (gp3)</td><td>Prometheus 5 GiB, Grafana 2 GiB, encrypted EBS.</td></tr>
+      <tr><td class="mono">monitoring/values.yaml</td><td>Retention, storage, resources, disabled components, dashboard sidecar.</td></tr>
+      <tr><td>ServiceMonitor <code>parcelpilot-services</code></td><td>Scrapes the 8 microservices every 30 s.</td></tr>
+      <tr><td>PrometheusRule <code>parcelpilot-rules</code></td><td>PodCrashLooping, DeploymentReplicasMismatch, 5 application alerts, <code>service:up</code>.</td></tr>
+      <tr><td>Dashboards (ConfigMaps)</td><td>5 ParcelPilot dashboards + 1 exported Kubernetes dashboard (JSON in Git).</td></tr>
+      <tr><td>Secret <code>grafana-admin</code></td><td>Random Grafana admin password, created by the script.</td></tr>
+      <tr><td>NetworkPolicy update</td><td>payment-service accepts Prometheus from the <code>monitoring</code> namespace.</td></tr>
+      <tr><td class="mono">scripts/monitoring.sh</td><td><code>install</code>, <code>status</code>, <code>test-alert</code>, <code>grafana</code>, <code>prometheus</code>, <code>uninstall</code>.</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>

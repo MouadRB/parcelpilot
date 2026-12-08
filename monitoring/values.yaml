@@ -1,0 +1,77 @@
+# kube-prometheus-stack 93.10.0 for ParcelPilot on EKS (2 x t3.medium), namespace monitoring,
+# release "monitoring". Installed by scripts/monitoring.sh. Access only through kubectl port-forward.
+
+# Alertmanager disabled (Part 3 pod budget): alerts are evaluated and shown by Prometheus itself.
+alertmanager:
+  enabled: false
+defaultRules:
+  disabled:
+    PrometheusNotConnectedToAlertmanagers: true # expected without Alertmanager
+
+# EKS runs the control plane itself: these components cannot be scraped from the nodes, their
+# targets would stay DOWN and fire alerts for nothing. kube-proxy only listens on 127.0.0.1.
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeEtcd: { enabled: false }
+kubeProxy: { enabled: false }
+
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 30s
+    evaluationInterval: 30s
+    retention: 3d
+    retentionSize: 4GB
+    # pick up every ServiceMonitor, PodMonitor and PrometheusRule, not only the chart's own
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 200m, memory: 512Mi }
+      limits: { memory: 1Gi }
+    # metrics survive a Prometheus restart: encrypted gp3 EBS volume (StorageClass from k8s/overlays/eks)
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests: { storage: 5Gi }
+
+grafana:
+  admin:
+    existingSecret: grafana-admin # random password created by scripts/monitoring.sh, never in Git
+    userKey: admin-user
+    passwordKey: admin-password
+  # users, folders, preferences and imported dashboards survive a pod restart
+  persistence:
+    enabled: true
+    type: pvc
+    storageClassName: gp3
+    size: 2Gi
+  # an EBS volume attaches to one node at a time: stop the old pod before starting the new one
+  deploymentStrategy: { type: Recreate }
+  resources:
+    requests: { cpu: 50m, memory: 160Mi }
+    limits: { memory: 320Mi }
+  sidecar:
+    dashboards:
+      # ConfigMaps labelled grafana_dashboard=1 (monitoring/kustomization.yaml) become dashboards,
+      # placed in the folder named by their grafana_folder annotation
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 192Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 160Mi }
+
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { memory: 64Mi }
