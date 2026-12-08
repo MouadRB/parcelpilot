@@ -539,3 +539,8 @@ Order creation responses:
 
 Every error has the form
 `{ "error": { "code", "message", "details" }, "correlationId" }`.
+
+## 10. AWS infrastructure (Terraform)
+
+The AWS Academy Learner Lab infrastructure (VPC, ECR, DynamoDB, EKS with 2 × t3.medium) is in
+[`terraform/`](terraform/README.md) and is driven by `./scripts/infra.sh plan|up|verify|down`.

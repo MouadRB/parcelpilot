@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Part 5 — Terraform Infrastructure</title>
+  <link rel="stylesheet" href="report.css">
+  <style>
+    .pipeline { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin: 8px 0 4px; }
+    .stage { border-radius: 8px; padding: 6px 5px; font-size: 7.4pt; line-height: 1.3; background: var(--bg-secondary); break-inside: avoid; }
+    .stage b { display: block; font-family: "Geist Mono", monospace; font-size: 7pt; color: var(--accent-cta); font-weight: 500; }
+    .stage.aws { background: #e8f1fd; }
+    .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 0 8px; font-size: 8pt; }
+    .flow span.node { background: var(--bg-secondary); border-radius: 999px; padding: 2px 8px; }
+    .flow span.arrow { color: var(--text-muted); }
+    .small { font-size: 8.4pt; color: var(--text-secondary); }
+    table { table-layout: fixed; break-inside: auto; }
+    tr { break-inside: avoid; }
+    td.mono { word-break: break-word; }
+    ol.stages > li { margin-bottom: 5px; }
+    .why { color: var(--text-secondary); }
+  </style>
+</head>
+<body>
+  <h1>Part 5 — Terraform Infrastructure</h1>
+
+  <h2>What was done</h2>
+  <p>
+    The whole AWS side of ParcelPilot is described in <strong>Terraform</strong> (1.17, AWS provider pinned to 6.74.0) so that a Learner
+    Lab session can build it from nothing and destroy it completely. The code is split in two stacks: <code>terraform/bootstrap</code>
+    creates the remote state storage (S3 bucket <code>parcelpilot-tfstate-&lt;account&gt;</code> and DynamoDB lock table
+    <code>parcelpilot-tf-locks</code>), and <code>terraform/</code> creates the platform: <strong>35 resources</strong> — the network, the image
+    registry, the DynamoDB tables and the EKS cluster <code>eks-parcelpilot</code> with two t3.medium nodes. Learner Lab rules shaped the
+    design: no IAM role is created (control plane, nodes and pods use the existing <strong>LabRole</strong>), no NAT gateway, and no AWS key
+    anywhere in Git.
+  </p>
+  <ul>
+    <li><strong>EKS 1.35 instead of 1.30.</strong> Version 1.30 of the subject reached the end of its extended support in July 2026; 1.35 is the oldest version in standard
+        support (until March 2027). <code>upgrade_policy = STANDARD</code> prevents the automatic move to extended support, which costs six
+        times more per hour.</li>
+    <li><strong>Part 3 decision applied.</strong> The VPC CNI add-on runs with prefix delegation and the nodes' kubelet accepts 110 pods,
+        so the peak (36 pods) fits on two nodes.</li>
+    <li><strong>Pods use LabRole without keys.</strong> The node launch template enforces IMDSv2 with two network hops, so the cart-service
+        (DynamoDB) and the EBS CSI driver (volumes) can read the node's LabRole credentials.</li>
+    <li><strong>Verified offline.</strong> <code>terraform validate</code> passes for both stacks, and five <code>terraform test</code> runs check
+        the plan against a mocked AWS provider (network without NAT, LabRole everywhere, 2 × t3.medium, prefix delegation and 110 pods,
+        9 registries, the two tables, rejection of an invalid node count). A deliberate change (prefix delegation off) makes them fail.
+        The first real apply happens in the first Learner Lab session.</li>
+  </ul>
+
+  <h2>The Terraform pipeline</h2>
+  <p>
+    <code>./scripts/infra.sh up</code> runs eight stages in order; any failure stops the run where the problem is.
+    <code>plan</code> stops after stage 5, <code>verify</code> runs stage 8 alone, and <code>down</code> destroys everything.
+  </p>
+  <div class="pipeline">
+    <div class="stage"><b>1 · preflight</b>tools, lab credentials, LabRole, secret scan</div>
+    <div class="stage"><b>2 · state</b>S3 bucket + lock table</div>
+    <div class="stage"><b>3 · init</b>providers, S3 backend</div>
+    <div class="stage"><b>4 · quality</b>fmt, validate, tests</div>
+    <div class="stage"><b>5 · plan</b>saved plan, deletions listed</div>
+    <div class="stage aws"><b>6 · apply</b>the saved plan, 35 resources</div>
+    <div class="stage aws"><b>7 · kubeconfig</b>kubectl access</div>
+    <div class="stage aws"><b>8 · verify</b>cluster, add-ons, nodes, tables</div>
+  </div>
+  <ol class="stages">
+    <li><strong>Preflight.</strong> Checks the tools, calls <code>sts get-caller-identity</code>, confirms that LabRole exists and runs the
+        repository secret scan. <span class="why">Why: Learner Lab credentials expire with every session (about 4 hours); a stale session
+        must fail in one second with a clear message, not halfway through creating a cluster. The account id read here also names
+        the state bucket, and the secret scan guarantees that no key is ever pushed while working on the infrastructure.</span></li>
+    <li><strong>Remote state.</strong> Creates the S3 bucket (versioned, encrypted, private) and the DynamoDB lock table with
+        <code>terraform/bootstrap</code>, or skips if they exist. <span class="why">Why: the state is the only record of what Terraform
+        created; on a laptop it can be lost, and without it nothing can be destroyed cleanly. In S3 it is shared with Jenkins (Part 7),
+        versioned for rollback, and the lock stops two runs from changing the infrastructure at the same time. It is a separate stack
+        because a backend cannot store its own state in a bucket that does not exist yet.</span></li>
+    <li><strong>Init.</strong> Downloads the providers at the exact versions of <code>.terraform.lock.hcl</code> and connects the S3 backend
+        (the bucket name is passed at init time because it contains the account id). <span class="why">Why: the lock file makes every
+        machine use the same provider build; the backend must be configured before Terraform can read the current state.</span></li>
+    <li><strong>Quality gate.</strong> <code>terraform fmt -check</code>, <code>validate</code> and <code>terraform test</code>.
+        <span class="why">Why: these checks cost nothing and catch errors before any AWS call. The tests protect the decisions that
+        matter in this lab (LabRole, no NAT, node size, 110 pods) against an accidental change.</span></li>
+    <li><strong>Plan.</strong> Computes the changes, saves them to a file and lists any resource that would be deleted or replaced.
+        <span class="why">Why: the plan is the review step — what will be created, changed or destroyed is visible before it happens.
+        Saving it guarantees that stage 6 applies exactly what was reviewed, even if the code or AWS changed in between.</span></li>
+    <li><strong>Apply.</strong> Applies the saved plan; a plan that deletes resources is refused unless <code>ALLOW_DESTROY=1</code>.
+        <span class="why">Why: a replaced EKS cluster or table means lost data and 15 minutes of rebuild; destruction must be a
+        conscious choice, never a side effect.</span></li>
+    <li><strong>Kubeconfig.</strong> <code>aws eks update-kubeconfig</code> adds the <code>eks-parcelpilot</code> context. <span class="why">Why:
+        the user who ran the apply is the cluster creator and becomes cluster admin through an EKS access entry; this gives
+        <code>kubectl</code> and the Part 6 deployment pipeline access.</span></li>
+    <li><strong>Verify.</strong> Cluster ACTIVE, every add-on ACTIVE, nodes Ready with 110 allocatable pods, VPC CNI and EBS CSI pods
+        running, both DynamoDB tables ACTIVE, 9 ECR repositories. <span class="why">Why: "apply succeeded" only means AWS accepted the
+        requests. A node can stay NotReady or an add-on degraded; checking now avoids debugging the application in Part 6 for an
+        infrastructure fault. If prefix delegation is not effective, it shows the fallback (a third node).</span></li>
+  </ol>
+  <p><strong>Order inside the apply.</strong> Terraform builds a dependency graph and creates independent resources in parallel:</p>
+  <div class="flow">
+    <span class="node">VPC · subnets · IGW · routes</span><span class="arrow">→</span>
+    <span class="node">EKS control plane (~10 min)</span><span class="arrow">→</span>
+    <span class="node">vpc-cni · kube-proxy</span><span class="arrow">→</span>
+    <span class="node">node group (2 × t3.medium)</span><span class="arrow">→</span>
+    <span class="node">CoreDNS · EBS CSI · metrics-server</span>
+  </div>
+  <p class="small">
+    ECR repositories and DynamoDB tables do not depend on the network and are created at the same time. The pod network (vpc-cni,
+    with prefix delegation) is installed <em>before</em> the nodes, because a node only becomes Ready once it has a network plugin and
+    reads its pod limit when it starts. CoreDNS, the EBS CSI driver and metrics-server run as pods, so they wait for the nodes.
+  </p>
+  <p>
+    <strong>Destroy (<code>down</code>).</strong> Load balancers and EBS volumes are created by Kubernetes, not by Terraform. The script
+    first deletes the LoadBalancer Services and the application namespaces (pods, then their volumes), then runs
+    <code>terraform destroy</code>. Left behind, they would keep billing and their network interfaces would block the deletion of the VPC.
+    The state bucket and lock table are kept for the next session.
+  </p>
+
+  <h2>Resources created</h2>
+  <table>
+    <thead><tr><th style="width:30%">Resource</th><th style="width:22%">Name</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>S3 bucket (bootstrap)</td><td class="mono">parcelpilot-tfstate-&lt;account&gt;</td><td>Terraform state: versioned, AES-256, public access blocked, old versions expire after 30 days.</td></tr>
+      <tr><td>DynamoDB table (bootstrap)</td><td class="mono">parcelpilot-tf-locks</td><td>State lock (key <code>LockID</code>), together with the S3 native lock file.</td></tr>
+      <tr><td>VPC + internet gateway</td><td class="mono">parcelpilot-vpc</td><td>10.0.0.0/16, DNS enabled, internet access without a NAT gateway.</td></tr>
+      <tr><td>2 subnets + route table</td><td class="mono">parcelpilot-public-*</td><td>10.0.1.0/24 (us-east-1a), 10.0.2.0/24 (us-east-1b), public IPs, tagged for load balancers.</td></tr>
+      <tr><td>ECR repositories ×9 + lifecycle policies</td><td class="mono">parcelpilot/&lt;service&gt;</td><td>8 services and the storefront; scan on push, last 10 images kept, deleted with their images on destroy.</td></tr>
+      <tr><td>DynamoDB tables ×2</td><td class="mono">parcelpilot-carts · parcelpilot-incidents</td><td>Key <code>id</code>, on-demand: carts (Part 4) and incidents written by the Lambda (Part 9).</td></tr>
+      <tr><td>EKS cluster</td><td class="mono">eks-parcelpilot</td><td>Kubernetes 1.35, LabRole, public + private endpoint, access entries, standard support only.</td></tr>
+      <tr><td>Launch template</td><td class="mono">parcelpilot-workers-*</td><td>IMDSv2 with 2 hops, encrypted 20 GiB gp3 disk, kubelet <code>maxPods: 110</code>.</td></tr>
+      <tr><td>Managed node group</td><td class="mono">parcelpilot-workers</td><td>2 × t3.medium (min 1, max 3), Amazon Linux 2023, LabRole, replaced one node at a time.</td></tr>
+      <tr><td>EKS add-ons ×5</td><td class="mono">vpc-cni · kube-proxy · coredns · aws-ebs-csi-driver · metrics-server</td><td>Pod network with prefix delegation, service routing, DNS, EBS volumes, metrics for the HPA; newest version for 1.35.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Files and tools</h2>
+  <table>
+    <thead><tr><th style="width:30%">File</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">terraform/bootstrap/main.tf</td><td>State bucket and lock table (local state, run once per account).</td></tr>
+      <tr><td class="mono">terraform/versions.tf</td><td>Terraform and provider versions, S3 backend, default tags (Project, ManagedBy, Environment), LabRole lookup.</td></tr>
+      <tr><td class="mono">terraform/network.tf · ecr.tf · dynamodb.tf</td><td>Network, registries and tables.</td></tr>
+      <tr><td class="mono">terraform/eks.tf · addons.tf</td><td>Cluster, access entries, launch template, node group, add-ons.</td></tr>
+      <tr><td class="mono">terraform/variables.tf · outputs.tf</td><td>Region, version, zones, node size and count, pod limit, API CIDRs; outputs: cluster, ECR URLs, tables, kubeconfig command.</td></tr>
+      <tr><td class="mono">terraform/tests/plan.tftest.hcl</td><td>5 offline plan tests with a mocked AWS provider.</td></tr>
+      <tr><td class="mono">scripts/infra.sh</td><td>The eight-stage pipeline: <code>plan</code>, <code>up</code>, <code>verify</code>, <code>down</code>.</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>

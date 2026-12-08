@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars (git-ignored) to override defaults.
+# cluster_version   = "1.35"
+# api_allowed_cidrs = ["203.0.113.10/32"]   # your public IP + the Jenkins Elastic IP
+# node_scaling      = { desired = 3, min = 1, max = 3 }   # fallback if prefix delegation is unavailable

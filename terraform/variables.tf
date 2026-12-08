@@ -1,0 +1,78 @@
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+
+variable "project" {
+  type    = string
+  default = "parcelpilot"
+}
+
+variable "cluster_version" {
+  description = "EKS Kubernetes version. Oldest version in standard support (1.30 in the mini-project PDF is no longer available)."
+  type        = string
+  default     = "1.35"
+}
+
+variable "availability_zones" {
+  description = "Two zones: EKS requires subnets in at least two AZs."
+  type        = list(string)
+  default     = ["us-east-1a", "us-east-1b"]
+  validation {
+    condition     = length(var.availability_zones) >= 2
+    error_message = "EKS needs subnets in at least two availability zones."
+  }
+}
+
+variable "vpc_cidr" {
+  type    = string
+  default = "10.0.0.0/16"
+}
+
+variable "node_instance_type" {
+  type    = string
+  default = "t3.medium"
+}
+
+variable "node_scaling" {
+  description = "Managed node group size (mini-project: 2 nodes, up to 3)."
+  type        = object({ desired = number, min = number, max = number })
+  default     = { desired = 2, min = 1, max = 3 }
+  validation {
+    condition     = var.node_scaling.min <= var.node_scaling.desired && var.node_scaling.desired <= var.node_scaling.max
+    error_message = "node_scaling must satisfy min <= desired <= max."
+  }
+}
+
+variable "node_max_pods" {
+  description = "Pods per node. 110 needs VPC CNI prefix delegation (Part 3: 17 pods per t3.medium is not enough at peak)."
+  type        = number
+  default     = 110
+}
+
+variable "api_allowed_cidrs" {
+  description = "Networks allowed to reach the public Kubernetes API endpoint (laptop, Jenkins). Narrow it when the IPs are known."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}
+
+variable "admin_principal_arns" {
+  description = "Extra IAM principals given cluster-admin through EKS access entries. Not LabRole: it already has the node entry."
+  type        = list(string)
+  default     = []
+}
+
+variable "ecr_repositories" {
+  description = "One ECR repository per image built from this repository (parcelpilot/<name>)."
+  type        = set(string)
+  default = [
+    "auth-service", "customer-service", "inventory-service", "order-service", "payment-service",
+    "shipping-service", "notification-service", "cart-service", "storefront",
+  ]
+}
+
+variable "enable_metrics_server_addon" {
+  description = "Install metrics-server as an EKS add-on (needed by the HorizontalPodAutoscaler)."
+  type        = bool
+  default     = true
+}
