@@ -60,3 +60,17 @@ detailed monitoring is on in the launch template) → SNS topic `parcelpilot-ala
 ./scripts/incidents.sh stress    # real load on both nodes → alarm after about 3-5 minutes → incident
 ./scripts/incidents.sh stress-stop && ./scripts/incidents.sh history
 ```
+
+## Whole session and Part 10 tests
+
+```bash
+./scripts/up.sh                 # infra + app + monitoring (+ Jenkins identity): about 25 minutes
+./scripts/hpa-test.sh           # k6 on the storefront: HPA 2 -> up to 5 -> back to 2, errors < 1%
+./scripts/rollout-test.sh       # rolling update + rollback under continuous traffic: zero failed requests
+./scripts/security-check.sh     # repository, cluster and account checklist (PASS / WARN / FAIL)
+./scripts/cleanup.sh            # infra.sh down + aws-leftovers.sh: "ALL CLEAR" before ending the lab
+```
+
+Evidence goes to `results/p10/` (git-ignored). `aws-leftovers.sh` and `security-check.sh` never report a check
+they could not run as passed: with a stopped lab every call is denied, and they say so. The post-mortem of the
+first session is in `docs/postmortem/`.

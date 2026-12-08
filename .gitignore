@@ -49,3 +49,5 @@ terraform/.build/
 __pycache__/
 *.pyc
 .venv/
+# local evidence of the Part 10 tests (copied into the reports)
+results/
