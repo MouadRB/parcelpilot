@@ -70,9 +70,11 @@ main() {
       jq -r '.SecurityGroups[] | .GroupName as $g | .IpPermissions[] | select([.IpRanges[]?.CidrIp] | index("0.0.0.0/0")) |
         "\($g) \(.IpProtocol) \(.FromPort // "all")-\(.ToPort // "all")"' >"$OUT/open-ingress.txt"
     local bad
-    bad=$(grep -vE '^(k8s-elb-|k8s-traffic-|eks-cluster-sg-[^ ]+ tcp (80|3[0-9]{4})-)' "$OUT/open-ingress.txt" | grep -vE ' tcp 80-80$' || true)
+    # expected, all added by Kubernetes for the storefront's load balancer: its NodePort (3xxxx), and ICMP type 3
+    # code 4 ("fragmentation needed", Path MTU Discovery: blocking it breaks large responses; opens no port)
+    bad=$(grep -vE '^(k8s-elb-|k8s-traffic-|eks-cluster-sg-[^ ]+ (tcp 3[0-9]{4}-3[0-9]{4}|icmp 3-4)$)' "$OUT/open-ingress.txt" | grep -vE ' tcp 80-80$' || true)
     if [[ -z "$bad" ]]; then
-      pass "internet-open ingress only for the load balancer (port 80 and its NodePort): $(wc -l <"$OUT/open-ingress.txt") rules"
+      pass "internet-open ingress only for the load balancer (its NodePort + ICMP path-MTU): $(wc -l <"$OUT/open-ingress.txt") rules"
     else
       fail "internet-open ingress: $(paste -sd';' <<<"$bad")"
     fi
