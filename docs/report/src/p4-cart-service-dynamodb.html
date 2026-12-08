@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Part 4 — Cart Service on DynamoDB</title>
+  <link rel="stylesheet" href="report.css">
+  <style>
+    table { table-layout: fixed; break-inside: auto; }
+    tr { break-inside: avoid; }
+    .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 0 8px; font-size: 8pt; }
+    .flow span.node { background: var(--bg-secondary); border-radius: 999px; padding: 2px 8px; }
+    .flow span.arrow { color: var(--text-muted); }
+  </style>
+</head>
+<body>
+  <h1>Part 4 — Cart Service on DynamoDB</h1>
+
+  <h2>What was done</h2>
+  <p>
+    The mini-project requires an Amazon DynamoDB <em>carts</em> table connected to the application. ParcelPilot had no cart, so a new
+    microservice, the <strong>cart-service</strong>, was added: it stores the shopping cart of each signed-in customer in DynamoDB, so a
+    cart follows its owner across devices. It is the eighth microservice, in TypeScript (Express) on the shared library, so it has the
+    same logging, metrics, JWT authentication and error format as the others.
+  </p>
+  <p>
+    <strong>Data model.</strong> One item per customer in the table <code>parcelpilot-carts</code>: the partition key <code>id</code> is the
+    customer id (string, the key Terraform declares as <code>hash_key = "id"</code>), with the list of lines
+    <code>items</code> (<code>productId</code>, <code>quantity</code>) and an <code>updatedAt</code> timestamp. The cart never stores prices:
+    the storefront shows live prices from the inventory, and the order-service prices the order again when it is placed. The table uses
+    on-demand billing, so it costs nothing while idle.
+  </p>
+  <p>
+    <strong>API.</strong> The service exposes <code>GET</code>, <code>PUT</code> and <code>DELETE</code> on <code>/carts/me</code>, routed by the
+    API gateway as <code>/api/carts</code> behind JWT validation. The cart is identified by the customer id inside the token, so a customer can
+    only reach their own cart; staff and admin accounts have no cart. <code>PUT</code> replaces the whole cart after validation (at most
+    50 lines, quantities from 1 to 100, duplicate products merged).
+  </p>
+  <p>
+    <strong>Credentials without keys.</strong> The AWS SDK reads credentials from its default chain. On EKS they come from the worker node's
+    <strong>LabRole</strong> through the instance metadata service, so no AWS key exists in the code, the images or Git. Locally the service
+    talks to <strong>DynamoDB Local</strong> (Docker Compose and the kind cluster), which accepts placeholder credentials and lets the service
+    create the table itself; on AWS the table is created by Terraform.
+  </p>
+  <p>
+    <strong>Integration.</strong> The readiness probe checks the table (<code>DescribeTable</code>), so a pod without DynamoDB access
+    receives no traffic. The service is part of the gateway health report, Prometheus and the Kubernetes manifests. In the storefront,
+    a guest's cart lives in the browser and is merged into their DynamoDB cart when they sign in.
+  </p>
+  <div class="flow">
+    <span class="node">storefront (cart drawer)</span><span class="arrow">→</span>
+    <span class="node">/api/carts (storefront server)</span><span class="arrow">→</span>
+    <span class="node">API gateway + JWT check</span><span class="arrow">→</span>
+    <span class="node">cart-service</span><span class="arrow">→</span>
+    <span class="node">DynamoDB parcelpilot-carts</span>
+  </div>
+  <p>
+    <strong>Tests.</strong> 7 integration tests (real HTTP API, real JWTs, DynamoDB Local container), 8 end-to-end checks through the
+    gateway on Docker Compose, and a cart saved through the storefront in the Kubernetes smoke test.
+  </p>
+
+  <h2>Components</h2>
+  <table>
+    <thead><tr><th style="width:30%">Component</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">services/cart-service</td><td>The microservice (port 3008): <code>repository.ts</code> (DynamoDB access), <code>routes.ts</code> (API, validation, permissions), <code>index.ts</code> (startup, health checks).</td></tr>
+      <tr><td>DynamoDB table <code>parcelpilot-carts</code></td><td>Partition key <code>id</code> (customer id, String), on-demand billing; one item per customer with <code>items</code> and <code>updatedAt</code>.</td></tr>
+      <tr><td class="mono">GET · PUT · DELETE /api/carts/me</td><td>Read, replace (≤ 50 lines, quantity 1–100, duplicates merged) or empty the cart; permission <code>carts:own</code>, customers only.</td></tr>
+      <tr><td>AWS SDK for JavaScript v3</td><td><code>@aws-sdk/client-dynamodb</code> and <code>lib-dynamodb</code> 3.1175.0; credentials from the default chain (LabRole on EKS).</td></tr>
+      <tr><td>Configuration</td><td><code>CARTS_TABLE</code>, <code>AWS_REGION</code> (us-east-1); local only: <code>DYNAMODB_ENDPOINT</code> and <code>CARTS_TABLE_AUTO_CREATE</code> for DynamoDB Local 2.5.4.</td></tr>
+      <tr><td>Metrics</td><td><code>dynamodb_request_duration_seconds</code> (per operation), <code>cart_operations_total</code>, plus the standard HTTP metrics.</td></tr>
+      <tr><td class="mono">cart-service.test.ts</td><td>7 integration tests against a DynamoDB Local container (Testcontainers).</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>
