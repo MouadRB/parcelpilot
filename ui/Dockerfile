@@ -10,7 +10,9 @@ FROM deps AS build
 COPY . .
 # NEXT_PUBLIC_* values are compiled into the browser bundle at build time
 ARG NEXT_PUBLIC_SHOW_TEST_PAYMENTS=true
-ENV NEXT_PUBLIC_SHOW_TEST_PAYMENTS=${NEXT_PUBLIC_SHOW_TEST_PAYMENTS} NEXT_TELEMETRY_DISABLED=1
+# the version (CI tag) is also needed here: pages rendered at build time show it in the footer
+ARG APP_VERSION=dev
+ENV NEXT_PUBLIC_SHOW_TEST_PAYMENTS=${NEXT_PUBLIC_SHOW_TEST_PAYMENTS} NEXT_TELEMETRY_DISABLED=1 APP_VERSION=${APP_VERSION}
 RUN npm run build
 
 FROM node:22-alpine AS runtime

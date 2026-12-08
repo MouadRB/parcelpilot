@@ -41,7 +41,11 @@ export function SiteFooter() {
             <p className="mt-3 text-caption text-text-muted">Everything your desk is missing.</p>
           </div>
         </div>
-        <p className="border-t border-border-subtle pt-4 text-caption text-text-muted">© 2026 ParcelPilot. All rights reserved.</p>
+        <div className="flex flex-wrap justify-between gap-2 border-t border-border-subtle pt-4 text-caption text-text-muted">
+          <p>© 2026 ParcelPilot. All rights reserved.</p>
+          {/* the release that is running: the CI image tag (build number + commit), set when the image is built */}
+          <p className="font-mono">version {process.env.APP_VERSION ?? "dev"}</p>
+        </div>
       </div>
     </footer>
   )
