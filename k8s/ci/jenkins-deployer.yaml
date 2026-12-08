@@ -1,0 +1,49 @@
+# Identity of the Jenkins pipeline inside the cluster (Part 7). Jenkins runs on EC2 as LabRole, which
+# EKS already maps to the worker nodes (system:nodes) and which cannot get a second access entry, so
+# the pipeline uses this ServiceAccount instead: it may only update Deployments of the retail
+# namespace (set image, rollout status/undo) and read the storefront Service. No access to Secrets.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jenkins-deployer
+  namespace: retail
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jenkins-deployer
+  namespace: retail
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, patch, update]
+  - apiGroups: [apps]
+    resources: [replicasets, controllerrevisions]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods, services]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jenkins-deployer
+  namespace: retail
+subjects:
+  - kind: ServiceAccount
+    name: jenkins-deployer
+    namespace: retail
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: jenkins-deployer
+---
+# long-lived token of the ServiceAccount (deleted with the cluster at the end of each session)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: jenkins-deployer-token
+  namespace: retail
+  annotations:
+    kubernetes.io/service-account.name: jenkins-deployer
+type: kubernetes.io/service-account-token

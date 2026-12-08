@@ -37,3 +37,13 @@ output "incidents_table" {
 output "node_group" {
   value = aws_eks_node_group.workers.node_group_name
 }
+
+output "jenkins_url" {
+  description = "Jenkins UI (null unless jenkins_enabled). Admin password: ./scripts/jenkins.sh password"
+  value       = var.jenkins_enabled ? "http://${aws_eip.jenkins[0].public_ip}:8080" : null
+}
+
+output "jenkins_webhook_url" {
+  description = "Payload URL of the GitHub push webhook (./scripts/jenkins.sh webhook creates it)"
+  value       = var.jenkins_enabled ? "http://${aws_eip.jenkins[0].public_ip}:8080/github-webhook/" : null
+}

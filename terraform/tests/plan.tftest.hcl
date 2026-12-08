@@ -10,10 +10,18 @@ mock_provider "aws" {
   mock_data "aws_eks_addon_version" {
     defaults = { version = "v1.0.0-eksbuild.1" }
   }
+  mock_data "aws_ssm_parameter" {
+    defaults = { value = "ami-0123456789abcdef0" }
+  }
+  mock_resource "aws_eip" {
+    defaults = { id = "eipalloc-0123456789abcdef0", public_ip = "203.0.113.10" }
+  }
   mock_resource "aws_launch_template" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 1 }
   }
 }
+
+mock_provider "http" {}
 
 run "network_two_public_subnets_no_nat" {
   command = plan
@@ -101,4 +109,58 @@ run "rejects_invalid_node_scaling" {
     node_scaling = { desired = 4, min = 1, max = 3 }
   }
   expect_failures = [var.node_scaling]
+}
+
+run "jenkins_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_instance.jenkins) == 0 && length(aws_eip.jenkins) == 0 && length(aws_security_group.jenkins) == 0
+    error_message = "Jenkins must cost nothing unless jenkins_enabled = true"
+  }
+}
+
+run "jenkins_server" {
+  command = apply # mocked providers: offline; apply so the Elastic IP (and the URL in user-data) are known
+
+  variables {
+    jenkins_enabled = true
+  }
+  override_data {
+    target = data.http.caller_ip[0]
+    values = { response_body = "198.51.100.7\n" }
+  }
+  override_data {
+    target = data.http.github_meta[0]
+    values = { response_body = "{\"hooks\": [\"192.30.252.0/22\", \"185.199.108.0/22\", \"2a0a:a440::/29\"]}" }
+  }
+
+  assert {
+    condition     = aws_instance.jenkins[0].iam_instance_profile == "LabInstanceProfile" && aws_instance.jenkins[0].instance_type == "t3.medium"
+    error_message = "Jenkins runs as LabRole through LabInstanceProfile (no stored AWS key)"
+  }
+  assert {
+    condition     = aws_instance.jenkins[0].metadata_options[0].http_tokens == "required" && aws_instance.jenkins[0].metadata_options[0].http_put_response_hop_limit == 1
+    error_message = "IMDSv2 only, and build containers must not reach the instance role"
+  }
+  assert {
+    condition     = aws_instance.jenkins[0].root_block_device[0].encrypted && aws_instance.jenkins[0].root_block_device[0].volume_type == "gp3"
+    error_message = "encrypted gp3 root volume"
+  }
+  assert {
+    condition     = toset([for r in aws_vpc_security_group_ingress_rule.jenkins_http : r.cidr_ipv4]) == toset(["198.51.100.7/32", "192.30.252.0/22", "185.199.108.0/22"])
+    error_message = "8080 open only to the caller and to the IPv4 GitHub webhook ranges"
+  }
+  assert {
+    condition     = alltrue([for r in aws_vpc_security_group_ingress_rule.jenkins_http : r.from_port == 8080 && r.to_port == 8080])
+    error_message = "no port other than 8080 (no SSH)"
+  }
+  assert {
+    condition     = strcontains(aws_instance.jenkins[0].user_data, "JENKINS_VERSION=2.580.2") && strcontains(aws_instance.jenkins[0].user_data, "http://203.0.113.10:8080/") && strcontains(aws_instance.jenkins[0].user_data, "githubPush()")
+    error_message = "user-data pins Jenkins, knows its Elastic IP URL and embeds the JCasC job"
+  }
+  assert {
+    condition     = !strcontains(aws_instance.jenkins[0].user_data, "AKIA") && strcontains(aws_instance.jenkins[0].user_data, "$${JENKINS_ADMIN_PASSWORD}")
+    error_message = "no secret in user-data: the admin password is generated on the instance"
+  }
 }

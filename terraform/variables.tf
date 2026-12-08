@@ -76,3 +76,28 @@ variable "enable_metrics_server_addon" {
   type        = bool
   default     = true
 }
+
+# ---- Jenkins CI/CD server (Part 7) ----
+variable "jenkins_enabled" {
+  description = "Create the Jenkins EC2 server (export TF_VAR_jenkins_enabled=true). Off by default: sessions that do not need CI do not pay for it."
+  type        = bool
+  default     = false
+}
+
+variable "jenkins_instance_type" {
+  description = "Jenkins runs the tests (Testcontainers) and the Docker builds itself: 4 GiB of memory is the comfortable minimum."
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "jenkins_repo_url" {
+  description = "Git repository the pipeline job builds (public, so Jenkins needs no Git credential)."
+  type        = string
+  default     = "https://github.com/MouadRB/parcelpilot.git"
+}
+
+variable "jenkins_allowed_cidrs" {
+  description = "Extra networks allowed to reach Jenkins on port 8080. The caller's public IP and the GitHub webhook ranges are always added."
+  type        = list(string)
+  default     = []
+}

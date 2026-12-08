@@ -17,6 +17,10 @@ FROM node:22-alpine AS runtime
 ARG APP_VERSION=dev
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1 APP_VERSION=${APP_VERSION}
 WORKDIR /app
+# the runtime only needs node: drop the package managers shipped with the base image (npm, npx,
+# corepack, yarn): their bundled dependencies were most of the Trivy findings (smaller attack surface).
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+           /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 RUN addgroup -S -g 1001 nextjs && adduser -S -u 1001 -G nextjs nextjs
 COPY --from=build --chown=nextjs:nextjs /app/.next/standalone ./
 COPY --from=build --chown=nextjs:nextjs /app/.next/static ./.next/static

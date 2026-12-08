@@ -37,6 +37,10 @@ ENV NODE_ENV=production \
     OTEL_SERVICE_NAME=${SERVICE} \
     APP_VERSION=${APP_VERSION}
 WORKDIR /app
+# the runtime only needs node: drop the package managers shipped with the base image (npm, npx,
+# corepack, yarn): their bundled dependencies were most of the Trivy findings (smaller attack surface).
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+           /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/packages/common/package.json ./packages/common/package.json
 COPY --from=build --chown=node:node /app/packages/common/dist ./packages/common/dist

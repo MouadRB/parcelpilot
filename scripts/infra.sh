@@ -117,6 +117,11 @@ stage_verify() {
   done
   ok "DynamoDB tables ACTIVE: $(tf output -raw carts_table), $(tf output -raw incidents_table)"
   ok "ECR repositories: $(aws ecr describe-repositories --query 'length(repositories[?starts_with(repositoryName, `parcelpilot/`)])')"
+  local jenkins
+  jenkins=$(tf output -raw jenkins_url 2>/dev/null || true)
+  if [[ -n "$jenkins" && "$jenkins" != null ]]; then
+    ok "Jenkins $jenkins (setup takes about 5 minutes after boot: ./scripts/jenkins.sh status)"
+  fi
 }
 
 stage_down() {
@@ -134,6 +139,8 @@ stage_down() {
     ok "LoadBalancer Services, application namespaces and their EBS volumes deleted"
   fi
   tf destroy -auto-approve -lock-timeout=60s
+  # secrets written at run time by the Jenkins server and scripts/jenkins.sh (not Terraform resources)
+  ./scripts/jenkins.sh forget 2>/dev/null || true
   ok "infrastructure destroyed (state bucket and lock table kept)"
 }
 

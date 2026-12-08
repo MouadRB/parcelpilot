@@ -38,3 +38,8 @@ kubeconfig
 
 # Kubernetes secrets generated per environment by scripts/k8s-secrets.sh
 k8s/overlays/*/secrets.env
+
+# CI outputs (Jenkins workspace or local runs of scripts/ci)
+.kubeconfig-deployer
+trivy-reports/
+reports/

@@ -1,0 +1,67 @@
+# Jenkins Configuration as Code (rendered by terraform/jenkins.tf, read at every Jenkins start).
+# $${NAME} values come from /etc/jenkins/secrets.env, written by the user-data: no secret in Git or in
+# the Terraform state.
+jenkins:
+  systemMessage: "ParcelPilot CI/CD: configured by terraform/jenkins-casc.yaml.tftpl, manual changes are lost on restart"
+  numExecutors: 2
+  mode: NORMAL
+  slaveAgentPort: -1              # no inbound agents: builds run on this server
+  markupFormatter: plainText
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          password: "$${JENKINS_ADMIN_PASSWORD}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false   # GitHub reaches only /github-webhook/, which needs no login
+  globalNodeProperties:
+    - envVars:
+        env:
+          - key: AWS_REGION
+            value: "$${AWS_REGION}"
+          - key: REGISTRY
+            value: "$${REGISTRY}"
+          - key: KUBECONFIG_SSM_PARAM
+            value: "$${KUBECONFIG_SSM_PARAM}"
+          - key: TRIVY_CACHE_DIR
+            value: /var/lib/jenkins/.cache/trivy
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - string:
+              scope: GLOBAL
+              id: github-webhook-secret
+              description: HMAC secret of the GitHub webhook
+              secret: "$${GITHUB_WEBHOOK_SECRET}"
+
+unclassified:
+  location:
+    url: "${jenkins_url}"
+  gitHubPluginConfig:
+    hookSecretConfigs:
+      - credentialsId: github-webhook-secret   # webhook deliveries without the right signature are rejected
+
+jobs:
+  - script: |
+      pipelineJob('parcelpilot') {
+        description('Build, scan, push and deploy ParcelPilot on every push to main (Jenkinsfile in the repository)')
+        properties {
+          pipelineTriggers { triggers { githubPush() } }
+        }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote { url('${repo_url}') }
+                branch('*/main')
+              }
+            }
+            scriptPath('Jenkinsfile')
+            lightweight(true)
+          }
+        }
+      }

@@ -22,6 +22,7 @@ row "VPCs tagged Project=parcelpilot" "$(aws ec2 describe-vpcs --filters Name=ta
 row "ECR repositories parcelpilot/*" "$(aws ecr describe-repositories --query 'repositories[?starts_with(repositoryName, `parcelpilot/`)].repositoryName' --output text)"
 row "DynamoDB tables (app)" "$(aws dynamodb list-tables --query 'TableNames[?starts_with(@, `parcelpilot-`) && @ != `parcelpilot-tf-locks`]' --output text)"
 row "Lambda functions parcelpilot*" "$(aws lambda list-functions --query 'Functions[?starts_with(FunctionName, `parcelpilot`)].FunctionName' --output text)"
+row "SSM parameters /parcelpilot/*" "$(aws ssm describe-parameters --parameter-filters Key=Name,Option=BeginsWith,Values=/parcelpilot/ --query 'Parameters[].Name' --output text)"
 row "CloudWatch alarms parcelpilot*" "$(aws cloudwatch describe-alarms --alarm-name-prefix parcelpilot --query 'MetricAlarms[].AlarmName' --output text)"
 printf '\033[1m== Kept on purpose ==\033[0m\n'
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)

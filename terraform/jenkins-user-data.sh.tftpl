@@ -1,0 +1,79 @@
+#!/bin/bash
+# Jenkins server setup (rendered by terraform/jenkins.tf, runs once at first boot as root).
+# Progress: aws ec2 get-console-output --instance-id <id> --latest   (or /var/log/jenkins-setup.log)
+set -euxo pipefail
+exec > >(tee -a /var/log/jenkins-setup.log | logger -t jenkins-setup -s 2>/dev/console) 2>&1
+
+# Pinned versions (each at least two weeks old when chosen)
+JENKINS_VERSION=2.580.2
+PLUGIN_MANAGER_VERSION=2.16.0
+TRIVY_VERSION=0.76.2
+KUBECTL_VERSION=v1.35.10
+PLUGINS="configuration-as-code:2147.v8a_8d38668c72 job-dsl:3752.vb_199526b_20c3 workflow-aggregator:608.v67378e9d3db_1 git:5.11.0 github:1.47.0 ws-cleanup:0.49 timestamper:1.30 pipeline-stage-view:2.41 junit plain-credentials"
+REGION=${region}
+SSM=${ssm_prefix}
+
+# 2 GiB swap: the Docker builds and the Testcontainers databases run next to Jenkins
+fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+
+# --- packages: Java 21, Docker, Git, Node 22 (npm test), jq; the AWS CLI is part of the AMI
+dnf install -y java-21-amazon-corretto-headless docker git jq fontconfig nodejs22 nodejs22-npm
+curl -fsSL -o /etc/yum.repos.d/jenkins.repo https://pkg.jenkins.io/rpm-stable/jenkins.repo
+rpm --import https://pkg.jenkins.io/rpm-stable/repodata/repomd.xml.key
+dnf install -y "jenkins-$JENKINS_VERSION"
+dnf install -y "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VERSION/trivy_$${TRIVY_VERSION}_Linux-64bit.rpm"
+curl -fsSL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
+echo "$(curl -fsSL "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl.sha256")  /usr/local/bin/kubectl" | sha256sum -c -
+chmod +x /usr/local/bin/kubectl
+
+systemctl enable --now docker
+usermod -aG docker jenkins          # the pipeline builds images and Testcontainers starts databases
+
+# --- plugins (pinned top-level plugins; their dependencies resolved by the plugin manager)
+curl -fsSL -o /opt/jenkins-plugin-manager.jar \
+  "https://github.com/jenkinsci/plugin-installation-manager-tool/releases/download/$PLUGIN_MANAGER_VERSION/jenkins-plugin-manager-$PLUGIN_MANAGER_VERSION.jar"
+java -jar /opt/jenkins-plugin-manager.jar --war /usr/share/java/jenkins.war \
+  --plugin-download-directory /var/lib/jenkins/plugins --plugins $PLUGINS
+chown -R jenkins:jenkins /var/lib/jenkins/plugins
+
+# --- secrets: generated here, stored in SSM Parameter Store (SecureString), never in Git or Terraform state
+ADMIN_PASSWORD=$(openssl rand -base64 18 | tr -d '/+=')
+WEBHOOK_SECRET=$(openssl rand -hex 32)
+aws ssm put-parameter --region "$REGION" --name "$SSM/admin-password" --type SecureString --overwrite --value "$ADMIN_PASSWORD"
+aws ssm put-parameter --region "$REGION" --name "$SSM/webhook-secret" --type SecureString --overwrite --value "$WEBHOOK_SECRET"
+ACCOUNT_ID=$(aws sts get-caller-identity --region "$REGION" --query Account --output text)
+
+install -d -m 750 -o root -g jenkins /etc/jenkins
+umask 077
+cat > /etc/jenkins/secrets.env <<ENV
+JENKINS_ADMIN_PASSWORD=$ADMIN_PASSWORD
+GITHUB_WEBHOOK_SECRET=$WEBHOOK_SECRET
+AWS_REGION=$REGION
+REGISTRY=$ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com
+KUBECONFIG_SSM_PARAM=$SSM/kubeconfig
+ENV
+umask 022
+
+# --- Configuration as Code (security, job, webhook secret) and service settings
+cat > /var/lib/jenkins/casc.yaml <<'CASC'
+${casc}
+CASC
+chown jenkins:jenkins /var/lib/jenkins/casc.yaml
+install -d /etc/systemd/system/jenkins.service.d
+cat > /etc/systemd/system/jenkins.service.d/parcelpilot.conf <<'UNIT'
+[Service]
+EnvironmentFile=/etc/jenkins/secrets.env
+Environment="CASC_JENKINS_CONFIG=/var/lib/jenkins/casc.yaml"
+Environment="JAVA_OPTS=-Djava.awt.headless=true -Djenkins.install.runSetupWizard=false -Xmx1g"
+UNIT
+systemctl daemon-reload
+systemctl enable --now jenkins
+
+# --- wait until Jenkins answers, then say so on the console (scripts/jenkins.sh status looks for it)
+for _ in $(seq 1 60); do
+  code=$(curl -s -o /dev/null -w '%%{http_code}' http://localhost:8080/login || true)
+  [[ "$code" == 200 ]] && break
+  sleep 5
+done
+echo "JENKINS-READY ${jenkins_url} (HTTP $code)"

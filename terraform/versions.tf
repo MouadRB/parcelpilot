@@ -1,7 +1,8 @@
 terraform {
   required_version = ">= 1.10"
   required_providers {
-    aws = { source = "hashicorp/aws", version = "6.74.0" }
+    aws  = { source = "hashicorp/aws", version = "6.74.0" }
+    http = { source = "hashicorp/http", version = "3.6.3" } # caller IP and GitHub webhook ranges for the Jenkins firewall
   }
 
   # Remote state. The bucket name contains the account id, so it is passed at init time:
