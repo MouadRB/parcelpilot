@@ -1,7 +1,6 @@
 # ParcelPilot — E-Commerce Order Management System
 
 > ParcelPilot steers every order from cart to doorstep. Based on
-> [chihabderghal/microservices-ecommerce-k8s](https://github.com/chihabderghal/microservices-ecommerce-k8s)
 > (COSE TP3), extended for the DevOps & AWS Cloud mini-project (deployment on Amazon EKS, AWS Academy Learner Lab).
 
 A distributed order management system built with **Express + TypeScript**
