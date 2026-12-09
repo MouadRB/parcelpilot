@@ -1,4 +1,4 @@
-# ParcelPilot — E-Commerce Order Management System
+# ParcelPilot  E-Commerce Order Management System
 
 > ParcelPilot steers every order from cart to doorstep. Based on
 > (COSE TP3), extended for the DevOps & AWS Cloud mini-project (deployment on Amazon EKS, AWS Academy Learner Lab).
